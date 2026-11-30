@@ -1056,7 +1056,7 @@ function detectarYEnderezarHoja(cv, canvasOrigen) {
       const area = cv.contourArea(c);
       // La hoja debe ocupar una porción real de la foto (al menos 15%);
       // si no, es ruido del fondo, no el documento.
-      if (area < areaTotal * 0.15 || area <= mejorArea) { c.delete(); continue; }
+      if (area < areaTotal * 0.30 || area <= mejorArea) { c.delete(); continue; }
 
       const hull = new cv.Mat();
       cv.convexHull(c, hull, false, true);
@@ -1070,7 +1070,14 @@ function detectarYEnderezarHoja(cv, canvasOrigen) {
 
     const rectMin = cv.minAreaRect(hullMasGrande);
     const { x: cx, y: cy } = rectMin.center;
-    const { width: rw, height: rh } = rectMin.size;
+    // Validaciones para NO cortar el documento: la silueta debe ser
+    // realmente rectangular (una marca de agua, sello o bloque de texto
+    // no lo es) y cubrir buena parte de la foto; si no, foto completa.
+    const areaRect = rectMin.size.width * rectMin.size.height;
+    const areaHull = cv.contourArea(hullMasGrande);
+    if (areaRect < areaTotal * 0.30 || areaHull / areaRect < 0.85) return null;
+    // Margen de seguridad (3%) para no comerse orillas del texto.
+    const rw = rectMin.size.width * 1.03, rh = rectMin.size.height * 1.03;
     const anguloRad = rectMin.angle * Math.PI / 180;
     const cosA = Math.cos(anguloRad), senA = Math.sin(anguloRad);
     const hw = rw / 2, hh = rh / 2;
@@ -1102,7 +1109,7 @@ function detectarYEnderezarHoja(cv, canvasOrigen) {
     const destinoPts   = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, ancho, 0, ancho, alto, 0, alto]);
     const transformacion = cv.getPerspectiveTransform(origenPts, destinoPts);
     const enderezado     = new cv.Mat();
-    cv.warpPerspective(src, enderezado, transformacion, new cv.Size(ancho, alto));
+    cv.warpPerspective(src, enderezado, transformacion, new cv.Size(ancho, alto), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
 
     canvasResultado = document.createElement('canvas');
     canvasResultado.width = ancho;
