@@ -65,6 +65,8 @@ const ESQUEMA_FOTOS_LISTO = sqlFotos`
 /* Folio completo tal como va impreso en el documento (p. ej. «SEBISO/CA/DRF/167/2026»).
    El consecutivo solo guarda el número; el folio sirve para ligar listas externas
    (como «oficios para firma.xlsx») y para buscarlo pegándolo tal cual. */
+sql`ALTER TABLE oficios ADD COLUMN IF NOT EXISTS area_sugerida VARCHAR(120), ADD COLUMN IF NOT EXISTS instruccion_sugerida VARCHAR(200)`
+  .catch(e => console.warn('⚠️  Columnas de sugerencia de turno:', e.message));
 const ESQUEMA_FOLIO_LISTO = sql`ALTER TABLE no_oficio ADD COLUMN IF NOT EXISTS folio VARCHAR(400)`
   .then(() => sql`ALTER TABLE circular ADD COLUMN IF NOT EXISTS folio VARCHAR(400)`)
   .then(() => sql`ALTER TABLE tarjeta_informativa ADD COLUMN IF NOT EXISTS folio VARCHAR(400)`)
@@ -1728,31 +1730,23 @@ async function geminiJSON(prompt) {
   }
   return null;
 }
-app.post('/api/oficios/sugerir-turno', verifyToken, onlyCoordOrAdmin, upload.array('imagen', 10), async (req, res) => {
-  try {
-    const [img, ...resto] = req.files || [];
-    if (!img) return res.status(400).json({ mensaje: 'No se recibió ninguna foto.' });
-    const extras = resto.map(h => ({ base64: h.buffer.toString('base64'), mimeType: h.mimetype }));
-    let datos;
-    try { datos = await extraerDatosOficioDeImagen(img.buffer.toString('base64'), img.mimetype, 'turno', extras); }
-    catch { return res.status(502).json({ mensaje: 'No se pudo leer la foto. Intenta con una foto más clara.' }); }
+async function sugerirTurnoDeTexto(datos) {
+  const filas = await historialTurnos();
+  const parecidos = oficiosParecidos(datos, filas);
+  const areas = [...new Set(filas.map(f => f.turnado_a))];
 
-    const filas = await historialTurnos();
-    const parecidos = oficiosParecidos(datos, filas);
-    const areas = [...new Set(filas.map(f => f.turnado_a))];
+  // Respaldo sin IA: voto ponderado de los oficios más parecidos
+  const votoA = {}, votoI = {};
+  for (const { f, s } of parecidos) {
+    votoA[f.turnado_a] = (votoA[f.turnado_a] || 0) + s;
+    if (f.instruccion) { const k = f.instruccion.trim(); votoI[k] = (votoI[k] || 0) + s; }
+  }
+  const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  let sugerencia = { area: top(votoA), instruccion: top(votoI) || 'Seguimiento', confianza: parecidos.length ? 'media' : 'baja', razon: 'Según los oficios más parecidos del historial.' };
 
-    // Respaldo sin IA: voto ponderado de los oficios más parecidos
-    const votoA = {}, votoI = {};
-    for (const { f, s } of parecidos) {
-      votoA[f.turnado_a] = (votoA[f.turnado_a] || 0) + s;
-      if (f.instruccion) { const k = f.instruccion.trim(); votoI[k] = (votoI[k] || 0) + s; }
-    }
-    const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
-    let sugerencia = { area: top(votoA), instruccion: top(votoI) || 'Seguimiento', confianza: parecidos.length ? 'media' : 'baja', razon: 'Según los oficios más parecidos del historial.' };
-
-    const ejemplos = parecidos.slice(0, 25).map((x, i) =>
-      `${i + 1}. De: ${x.f.dependencia || x.f.remitente || '—'} | Asunto: ${String(x.f.descripcion || '').slice(0, 220)} → Área: ${x.f.turnado_a} | Instrucción: ${x.f.instruccion || '—'}`).join('\n');
-    const ia = await geminiJSON(`Eres quien turna la correspondencia de la Coordinación Administrativa de SEBISO (Hidalgo). Con base en la EXPERIENCIA del historial (cómo se turnaron oficios parecidos), decide a qué área va el oficio nuevo y con qué instrucción.
+  const ejemplos = parecidos.slice(0, 25).map((x, i) =>
+    `${i + 1}. De: ${x.f.dependencia || x.f.remitente || '—'} | Asunto: ${String(x.f.descripcion || '').slice(0, 220)} → Área: ${x.f.turnado_a} | Instrucción: ${x.f.instruccion || '—'}`).join('\n');
+  const ia = await geminiJSON(`Eres quien turna la correspondencia de la Coordinación Administrativa de SEBISO (Hidalgo). Con base en la EXPERIENCIA del historial (cómo se turnaron oficios parecidos), decide a qué área va el oficio nuevo y con qué instrucción.
 
 Áreas válidas (usa exactamente uno de estos nombres): ${areas.join(', ')}.
 Instrucciones más usadas: Seguimiento, Revisión y Seguimiento, Atender, Conocimiento, Atención y Seguimiento, Revisar si se puede atender, Agendar. Usa la que corresponda según los ejemplos (puede ser otra si los ejemplos lo indican claramente).
@@ -1765,7 +1759,20 @@ OFICIOS PARECIDOS DEL HISTORIAL:
 ${ejemplos || '(no hay parecidos; decide por el asunto)'}
 
 Devuelve SOLO JSON: {"area":"...","instruccion":"...","confianza":"alta|media|baja","razon":"1-2 líneas explicando en qué te basaste","alternativa":"otra área posible o cadena vacía"}`);
-    if (ia && areas.includes(ia.area)) sugerencia = { ...sugerencia, ...ia };
+  if (ia && areas.includes(ia.area)) sugerencia = { ...sugerencia, ...ia };
+
+  return { sugerencia, parecidos };
+}
+app.post('/api/oficios/sugerir-turno', verifyToken, onlyCoordOrAdmin, upload.array('imagen', 10), async (req, res) => {
+  try {
+    const [img, ...resto] = req.files || [];
+    if (!img) return res.status(400).json({ mensaje: 'No se recibió ninguna foto.' });
+    const extras = resto.map(h => ({ base64: h.buffer.toString('base64'), mimeType: h.mimetype }));
+    let datos;
+    try { datos = await extraerDatosOficioDeImagen(img.buffer.toString('base64'), img.mimetype, 'turno', extras); }
+    catch { return res.status(502).json({ mensaje: 'No se pudo leer la foto. Intenta con una foto más clara.' }); }
+
+    const { sugerencia, parecidos } = await sugerirTurnoDeTexto(datos);
 
     res.json({
       datos,
@@ -3383,12 +3390,27 @@ app.post('/api/oficios/generar-pdf', verifyToken, async (req, res) => {
       control:    o.n_control || '',
     }));
 
+    // Turno generado: deja sugeridas área e instrucción (según el historial) a los
+    // oficios por turnar, para que la ventana de Turnar ya salga llena. No se toca
+    // turnado_a para que el área no vea el oficio antes de turnarlo.
+    const sugiriendo = Promise.all(oficios.map(async (o) => {
+        if (o.estatus !== 'por_turnar' || o.turnado_a) return;
+        try {
+          const { sugerencia } = await sugerirTurnoDeTexto(o);
+          if (!sugerencia.area) return;
+          await sql`UPDATE oficios SET area_sugerida = ${sugerencia.area.slice(0, 120)},
+            instruccion_sugerida = ${String(sugerencia.instruccion || '').slice(0, 200) || null} WHERE id = ${o.id}`;
+        } catch (e) { console.warn(`⚠️  Sugerencia de turno (oficio ${o.id}):`, e.message); }
+    }));
+
     const data = await llamarAppsScript({ registros });
+    await sugiriendo;
 
     const [guardado] = await sql`
       INSERT INTO pdfs_generados (oficio_ids, folios, url, file_id, generado_por, area)
       VALUES (${ids}, ${data.folios}, ${data.url}, ${data.fileId || null}, ${req.user.username}, ${req.user.area || null})
       RETURNING *`;
+
 
     console.log(`📄  PDF generado por ${req.user.username} (${req.user.area || 'sin área'}) — N. Control: ${data.folios.join(', ')}`);
     res.json(guardado);

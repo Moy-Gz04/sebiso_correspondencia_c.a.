@@ -1100,6 +1100,20 @@ function abrirEditar(id) {
   const porTurnar = r.estatus === 'por_turnar';
   editandoPorTurnar = porTurnar;
 
+  // Sugerencia del historial (se calcula al generar el PDF del turno): llena
+  // Área e Instrucción si aún están vacías, y lo avisa debajo de cada campo.
+  document.querySelectorAll('.edit-sugerido').forEach(el => el.remove());
+  if (porTurnar) {
+    const marcar = (id) => {
+      const nota = document.createElement('small');
+      nota.className = 'edit-sugerido';
+      nota.innerHTML = '<i class="ti ti-sparkles"></i> Sugerido según el historial';
+      document.getElementById(id).insertAdjacentElement('afterend', nota);
+    };
+    if (!r.turnado_a && r.area_sugerida) { document.getElementById('edit-turnado').value = r.area_sugerida; marcar('edit-turnado'); }
+    if (!r.instruccion && r.instruccion_sugerida) { document.getElementById('edit-instruccion').value = r.instruccion_sugerida; marcar('edit-instruccion'); }
+  }
+
   document.getElementById('modal-editar').style.display = 'flex';
   // MiniSEBISO (con lentes) abre la ventana y acompaña mientras se edita;
   // su mensaje se queda fijo y sus ojos siguen el cursor
