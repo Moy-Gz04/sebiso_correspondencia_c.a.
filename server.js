@@ -3382,29 +3382,33 @@ app.post('/api/oficios/generar-pdf', verifyToken, async (req, res) => {
       oficios.push(row);
     }
 
+    // Turno generado: deja sugeridas área e instrucción (según el historial) a los
+    // oficios por turnar, para que la ventana de Turnar ya salga llena. No se toca
+    // turnado_a para que el área no vea el oficio antes de turnarlo.
+    const sugiriendo = Promise.all(oficios.map(async (o) => {
+        if (o.estatus !== 'por_turnar' || o.turnado_a || o.area_sugerida) return;
+        try {
+          const { sugerencia } = await sugerirTurnoDeTexto(o);
+          if (!sugerencia.area) return;
+          o.area_sugerida = sugerencia.area; o.instruccion_sugerida = sugerencia.instruccion || '';
+          await sql`UPDATE oficios SET area_sugerida = ${sugerencia.area.slice(0, 120)},
+            instruccion_sugerida = ${String(sugerencia.instruccion || '').slice(0, 200) || null} WHERE id = ${o.id}`;
+        } catch (e) { console.warn(`⚠️  Sugerencia de turno (oficio ${o.id}):`, e.message); }
+    }));
+
+    await sugiriendo;
+
     const registros = oficios.map(o => ({
       fecha:      formatearFechaMX(o.f_oficio),
       referencia: o.numero || '',
       remitente:  o.remitente || '',
       asunto:     o.descripcion || '',
       control:    o.n_control || '',
-    }));
-
-    // Turno generado: deja sugeridas área e instrucción (según el historial) a los
-    // oficios por turnar, para que la ventana de Turnar ya salga llena. No se toca
-    // turnado_a para que el área no vea el oficio antes de turnarlo.
-    const sugiriendo = Promise.all(oficios.map(async (o) => {
-        if (o.estatus !== 'por_turnar' || o.turnado_a) return;
-        try {
-          const { sugerencia } = await sugerirTurnoDeTexto(o);
-          if (!sugerencia.area) return;
-          await sql`UPDATE oficios SET area_sugerida = ${sugerencia.area.slice(0, 120)},
-            instruccion_sugerida = ${String(sugerencia.instruccion || '').slice(0, 200) || null} WHERE id = ${o.id}`;
-        } catch (e) { console.warn(`⚠️  Sugerencia de turno (oficio ${o.id}):`, e.message); }
+      area:       o.turnado_a || o.area_sugerida || '',
+      instruccion: o.instruccion || o.instruccion_sugerida || '',
     }));
 
     const data = await llamarAppsScript({ registros });
-    await sugiriendo;
 
     const [guardado] = await sql`
       INSERT INTO pdfs_generados (oficio_ids, folios, url, file_id, generado_por, area)

@@ -46,6 +46,43 @@ var CELDAS = [
   { fecha: 'Q26:R26', referencia: 'V26:X26', remitente: 'O28:X29', asunto: 'O31:X33', control: 'W41:X41' }
 ];
 
+/* Rango de cada uno de los 4 turnos de la hoja (mismo orden que CELDAS) */
+var BLOQUES_TURNO = ['A1:L22', 'M1:X22', 'A23:L44', 'M23:X44'];
+var AREAS_TURNO = ['Coordinación Administrativa', 'R. Humanos', 'R. Financieros',
+  'Seguimiento de Auditorías', 'Informática', 'R. Materiales', 'Archivo'];
+
+/* Celda superior izquierda de la combinación a la que pertenece "celda" */
+function celdaPrincipal_(celda) {
+  var m = celda.getMergedRanges();
+  return m.length ? m[0].getCell(1, 1) : celda;
+}
+
+/* Marca con X la casilla del área sugerida y escribe la instrucción en su
+   recuadro. Ubica las casillas por su texto ("R. Humanos", "Instrucción:"),
+   así no depende de celdas fijas. Limpia lo que traía del turno anterior. */
+function marcarTurno_(sheet, bloque, area, instruccion) {
+  if (!bloque) return;
+  var rango = sheet.getRange(bloque);
+  var areaN = String(area || '').trim().toLowerCase();
+  AREAS_TURNO.forEach(function (nombre) {
+    var c = rango.createTextFinder(nombre).matchCase(false).findNext();
+    if (!c || c.getColumn() <= 1) return;
+    var caja = celdaPrincipal_(c.offset(0, -1));
+    var toca = areaN && areaN === nombre.toLowerCase();
+    caja.setValue(toca ? 'X' : '');
+    if (toca) caja.setHorizontalAlignment('center').setVerticalAlignment('middle').setFontWeight('bold').setFontColor('#6B0F2B');
+  });
+  var et = rango.createTextFinder('Instrucción').matchCase(false).findNext();
+  if (!et) return;
+  var fila = sheet.getRange(et.getRow() + 1, rango.getColumn(), 1, rango.getNumColumns());
+  var combinados = fila.getMergedRanges();
+  var caja = combinados.length
+    ? combinados.sort(function (a, b) { return b.getNumColumns() - a.getNumColumns(); })[0].getCell(1, 1)
+    : celdaPrincipal_(et.offset(1, 0));
+  caja.setValue(instruccion || '');
+  if (instruccion) caja.setWrap(true).setVerticalAlignment('middle').setFontColor('#000000');
+}
+
 /* ===== Punto de entrada: recibe POST desde el servidor ===== */
 function doPost(e) {
   try {
@@ -186,6 +223,7 @@ function generarPdf(data) {
       if (r.remitente)  sheet.getRange(c.remitente).setValue(r.remitente);
       if (r.asunto)     sheet.getRange(c.asunto).setValue(r.asunto);
       if (r.control)    sheet.getRange(c.control).setValue(r.control);
+      marcarTurno_(sheet, BLOQUES_TURNO[i], r.area, r.instruccion);
       folios.push(r.control ? String(r.control) : '-');
     });
 
