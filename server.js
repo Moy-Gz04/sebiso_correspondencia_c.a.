@@ -1703,6 +1703,17 @@ async function historialTurnos() {
   const filas = await sql`SELECT remitente, dependencia, descripcion, turnado_a, instruccion
     FROM oficios WHERE turnado_a IS NOT NULL AND turnado_a <> '' ORDER BY id DESC LIMIT 6000`;
   for (const f of filas) { f._d = tokensTxt(f.descripcion); f._r = tokensTxt(`${f.remitente} ${f.dependencia}`); }
+  // Palabras "decisivas": las que en el historial casi siempre van a la misma área
+  const porPalabra = {};
+  for (const f of filas) for (const w of new Set([...f._d, ...f._r])) {
+    const m = (porPalabra[w] ||= { _n: 0 }); m._n++; m[f.turnado_a] = (m[f.turnado_a] || 0) + 1;
+  }
+  filas._decisivas = {};
+  for (const [w, m] of Object.entries(porPalabra)) {
+    if (m._n < 8) continue;
+    const [area, c] = Object.entries(m).filter(([k]) => k !== "_n").sort((a, b) => b[1] - a[1])[0];
+    if (c / m._n >= 0.75) filas._decisivas[w] = { area, c, n: m._n };
+  }
   cacheHistTurnos = { t: Date.now(), filas };
   return filas;
 }
@@ -1720,7 +1731,7 @@ async function geminiJSON(prompt) {
     try {
       const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${key}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 1024, responseMimeType: 'application/json' } }),
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0, maxOutputTokens: 1024, responseMimeType: 'application/json' } }),
       });
       const data = await resp.json();
       const texto = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
@@ -1741,6 +1752,10 @@ async function sugerirTurnoDeTexto(datos) {
     votoA[f.turnado_a] = (votoA[f.turnado_a] || 0) + s;
     if (f.instruccion) { const k = f.instruccion.trim(); votoI[k] = (votoI[k] || 0) + s; }
   }
+  // Pistas fuertes: palabras del oficio que en el historial van casi siempre a una área
+  const pistas = [...tokensTxt(`${datos.descripcion} ${datos.remitente} ${datos.dependencia}`)]
+    .map(w => ({ w, ...(filas._decisivas?.[w] || {}) })).filter(p => p.area).sort((a, b) => b.c - a.c).slice(0, 12);
+  for (const p of pistas) votoA[p.area] = (votoA[p.area] || 0) + p.c / p.n;
   const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
   let sugerencia = { area: top(votoA), instruccion: top(votoI) || 'Seguimiento', confianza: parecidos.length ? 'media' : 'baja', razon: 'Según los oficios más parecidos del historial.' };
 
@@ -1754,6 +1769,9 @@ Instrucciones más usadas: Seguimiento, Revisión y Seguimiento, Atender, Conoci
 OFICIO NUEVO:
 De: ${datos.dependencia || '—'} (${datos.remitente || '—'})
 Asunto: ${datos.descripcion || '—'}
+
+PALABRAS DECISIVAS (en el historial casi siempre se turnan a la misma área; pesan MÁS que el tema general — p. ej. si el oficio trata del PTCI o Acciones de Mejora va a Seguimiento de Auditorías aunque mencione TIC):
+${pistas.map(p => `- "${p.w}" → ${p.area} (${p.c} de ${p.n})`).join("\n") || "(ninguna)"}
 
 OFICIOS PARECIDOS DEL HISTORIAL:
 ${ejemplos || '(no hay parecidos; decide por el asunto)'}
