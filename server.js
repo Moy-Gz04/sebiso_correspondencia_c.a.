@@ -1687,6 +1687,95 @@ app.post('/api/turnos/leer', verifyToken, onlyCoordOrAdmin, upload.array('imagen
     manejarError(res, err, 'Error al leer el Turno.');
   }
 });
+
+/* ═══ Identificar Área e Instrucción ═══
+   Lee la foto de un oficio y, con base en los oficios ya turnados del
+   historial (los más parecidos por remitente, dependencia y asunto),
+   sugiere a qué área va y con qué instrucción. */
+let cacheHistTurnos = { t: 0, filas: [] };
+const normTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9ñ ]/g, ' ');
+const PALABRAS_VACIAS = new Set('de la el los las y en a por para con del al que se su sus un una o es lo como mas sin sobre entre oficio solicita solicitud mediante cual numero no fecha'.split(' '));
+const tokensTxt = (s) => new Set(normTxt(s).split(/\s+/).filter(w => w.length > 2 && !PALABRAS_VACIAS.has(w)));
+async function historialTurnos() {
+  if (Date.now() - cacheHistTurnos.t < 10 * 60 * 1000 && cacheHistTurnos.filas.length) return cacheHistTurnos.filas;
+  const filas = await sql`SELECT remitente, dependencia, descripcion, turnado_a, instruccion
+    FROM oficios WHERE turnado_a IS NOT NULL AND turnado_a <> '' ORDER BY id DESC LIMIT 6000`;
+  for (const f of filas) { f._d = tokensTxt(f.descripcion); f._r = tokensTxt(`${f.remitente} ${f.dependencia}`); }
+  cacheHistTurnos = { t: Date.now(), filas };
+  return filas;
+}
+function oficiosParecidos(datos, filas, n = 30) {
+  const d = tokensTxt(datos.descripcion), r = tokensTxt(`${datos.remitente} ${datos.dependencia}`);
+  const jac = (a, b) => { if (!a.size || !b.size) return 0; let c = 0; for (const x of a) if (b.has(x)) c++; return c / (a.size + b.size - c); };
+  return filas.map(f => ({ f, s: jac(d, f._d) * 0.7 + jac(r, f._r) * 0.3 }))
+    .filter(x => x.s > 0.04).sort((a, b) => b.s - a.s).slice(0, n);
+}
+async function geminiJSON(prompt) {
+  const CUENTAS = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_3, process.env.GEMINI_API_KEY_5].filter(Boolean);
+  const MODELOS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.6-flash'];
+  for (const key of CUENTAS) for (const modelo of MODELOS) {
+    const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${key}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 1024, responseMimeType: 'application/json' } }),
+      });
+      const data = await resp.json();
+      const texto = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
+      if (texto) return JSON.parse(texto);
+    } catch (e) { console.warn(`⚠️  Sugerir turno (${modelo}):`, e.message); }
+    finally { clearTimeout(to); }
+  }
+  return null;
+}
+app.post('/api/oficios/sugerir-turno', verifyToken, onlyCoordOrAdmin, upload.array('imagen', 10), async (req, res) => {
+  try {
+    const [img, ...resto] = req.files || [];
+    if (!img) return res.status(400).json({ mensaje: 'No se recibió ninguna foto.' });
+    const extras = resto.map(h => ({ base64: h.buffer.toString('base64'), mimeType: h.mimetype }));
+    let datos;
+    try { datos = await extraerDatosOficioDeImagen(img.buffer.toString('base64'), img.mimetype, 'turno', extras); }
+    catch { return res.status(502).json({ mensaje: 'No se pudo leer la foto. Intenta con una foto más clara.' }); }
+
+    const filas = await historialTurnos();
+    const parecidos = oficiosParecidos(datos, filas);
+    const areas = [...new Set(filas.map(f => f.turnado_a))];
+
+    // Respaldo sin IA: voto ponderado de los oficios más parecidos
+    const votoA = {}, votoI = {};
+    for (const { f, s } of parecidos) {
+      votoA[f.turnado_a] = (votoA[f.turnado_a] || 0) + s;
+      if (f.instruccion) { const k = f.instruccion.trim(); votoI[k] = (votoI[k] || 0) + s; }
+    }
+    const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    let sugerencia = { area: top(votoA), instruccion: top(votoI) || 'Seguimiento', confianza: parecidos.length ? 'media' : 'baja', razon: 'Según los oficios más parecidos del historial.' };
+
+    const ejemplos = parecidos.slice(0, 25).map((x, i) =>
+      `${i + 1}. De: ${x.f.dependencia || x.f.remitente || '—'} | Asunto: ${String(x.f.descripcion || '').slice(0, 220)} → Área: ${x.f.turnado_a} | Instrucción: ${x.f.instruccion || '—'}`).join('\n');
+    const ia = await geminiJSON(`Eres quien turna la correspondencia de la Coordinación Administrativa de SEBISO (Hidalgo). Con base en la EXPERIENCIA del historial (cómo se turnaron oficios parecidos), decide a qué área va el oficio nuevo y con qué instrucción.
+
+Áreas válidas (usa exactamente uno de estos nombres): ${areas.join(', ')}.
+Instrucciones más usadas: Seguimiento, Revisión y Seguimiento, Atender, Conocimiento, Atención y Seguimiento, Revisar si se puede atender, Agendar. Usa la que corresponda según los ejemplos (puede ser otra si los ejemplos lo indican claramente).
+
+OFICIO NUEVO:
+De: ${datos.dependencia || '—'} (${datos.remitente || '—'})
+Asunto: ${datos.descripcion || '—'}
+
+OFICIOS PARECIDOS DEL HISTORIAL:
+${ejemplos || '(no hay parecidos; decide por el asunto)'}
+
+Devuelve SOLO JSON: {"area":"...","instruccion":"...","confianza":"alta|media|baja","razon":"1-2 líneas explicando en qué te basaste","alternativa":"otra área posible o cadena vacía"}`);
+    if (ia && areas.includes(ia.area)) sugerencia = { ...sugerencia, ...ia };
+
+    res.json({
+      datos,
+      sugerencia,
+      parecidos: parecidos.slice(0, 5).map(({ f }) => ({ dependencia: f.dependencia, descripcion: String(f.descripcion || '').slice(0, 160), area: f.turnado_a, instruccion: f.instruccion })),
+    });
+  } catch (err) {
+    manejarError(res, err, 'Error al identificar área e instrucción.');
+  }
+});
 app.get('/api/turnos/existe/:numero', verifyToken, onlyCoordOrAdmin, async (req, res) => {
   try { res.json({ existente: await oficioConControl(soloDigitos(req.params.numero)) }); }
   catch (err) { manejarError(res, err, 'Error al revisar el número.'); }

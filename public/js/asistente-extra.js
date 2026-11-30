@@ -235,7 +235,7 @@
   // Sin ventana: consultas, entrar, enlaces de documentos, el minutario (se guarda celda por celda)
   // y lo que ya tiene su propia ventana de carga (salas)
   const esApi = (url) => /\/api\//.test(url) && (url.startsWith('/') || url.startsWith(location.origin));
-  const sinVentana = (url, metodo) => metodo === 'GET' || /\/api\/(login|heartbeat|me)\b|token|\/minutario|\/turnos\/(leer|existe)/.test(url)
+  const sinVentana = (url, metodo) => metodo === 'GET' || /\/api\/(login|heartbeat|me)\b|token|\/minutario|\/turnos\/(leer|existe)|\/sugerir-turno/.test(url)
     || !!document.querySelector('#cargando-overlay.visible');
 
   const mb = (b) => (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB';

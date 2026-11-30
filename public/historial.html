@@ -159,8 +159,46 @@
       box-shadow: 0 0 0 3px rgba(107,15,43,.09);
     }
 
+    /* ══ Identificar Área e Instrucción ══ */
+    .seccion-titulo-bloque .btn-sugerir-turno { margin-left: auto; }
+    .btn-sugerir-turno {
+      display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border: none; border-radius: 999px; cursor: pointer;
+      background: linear-gradient(135deg, var(--guinda, #6B0F2B), var(--guinda-oscuro, #3D1420)); color: #fff;
+      font: 600 13px 'Montserrat', sans-serif; box-shadow: 0 4px 12px rgba(95,33,50,.25); transition: transform .15s, box-shadow .15s;
+    }
+    .btn-sugerir-turno:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(95,33,50,.32); }
+    .btn-sugerir-turno i { font-size: 18px; }
+    #modal-sugerir .modal-box { max-width: 560px; }
+    .st-cuerpo { padding: 22px 26px 24px; color: #3a2a30; font-size: 14px; }
+    .st-inicio p { margin: 0 0 18px; line-height: 1.5; }
+    .st-botones { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+    .st-btn { flex: 1; min-width: 150px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px;
+      border-radius: 10px; border: 1.5px solid var(--guinda, #6B0F2B); background: #fff; color: var(--guinda, #6B0F2B); font: 600 14px 'Montserrat', sans-serif; cursor: pointer; }
+    .st-btn-prim { background: var(--guinda, #6B0F2B); color: #fff; }
+    .st-cargando { padding: 28px 0; text-align: center; color: var(--guinda, #6B0F2B); font-weight: 600; }
+    .st-cargando i { display: inline-block; animation: stGira 1s linear infinite; font-size: 20px; vertical-align: middle; }
+    @keyframes stGira { to { transform: rotate(360deg); } }
+    .st-sug { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .st-tarjeta { background: #faf6f2; border: 1.5px solid var(--dorado, #B38E5D); border-radius: 12px; padding: 12px 14px; }
+    .st-tarjeta span { display: block; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #8a6d4a; font-weight: 700; }
+    .st-tarjeta strong { display: block; margin-top: 4px; font-size: 17px; color: var(--guinda, #6B0F2B); }
+    .st-conf { margin: 10px 0 0; font-size: 12.5px; font-weight: 600; }
+    .st-conf-alta { color: #2e7d32; } .st-conf-media { color: #b7791f; } .st-conf-baja { color: #c62828; }
+    .st-razon { margin: 6px 0 0; font-size: 13px; color: #5a4a50; }
+    .st-leido { margin-top: 14px; padding-top: 12px; border-top: 1px solid #eee3dc; }
+    .st-leido h3 { margin: 0 0 6px; font-size: 13px; color: var(--guinda, #6B0F2B); }
+    .st-leido p { margin: 3px 0; font-size: 13px; }
+    .st-parecidos { margin-top: 10px; font-size: 12.5px; }
+    .st-parecidos summary { cursor: pointer; font-weight: 600; color: var(--guinda, #6B0F2B); }
+    .st-parecidos p { margin: 6px 0; color: #5a4a50; } .st-parecidos em { color: var(--guinda, #6B0F2B); font-style: normal; font-weight: 600; }
+    .st-error { color: #c62828; font-weight: 600; }
+    @media (max-width: 700px) {
+      .seccion-titulo-bloque { flex-wrap: wrap; }
+      .seccion-titulo-bloque .btn-sugerir-turno { margin-left: 0; width: 100%; justify-content: center; }
+      .st-sug { grid-template-columns: 1fr; }
+    }
     /* ══ MODALES (Editar / Turnar / Rechazar) ══ */
-    #modal-editar, #modal-turnar, #modal-rechazar {
+    #modal-editar, #modal-turnar, #modal-rechazar, #modal-sugerir {
       display: none;
       position: fixed;
       inset: 0;
@@ -418,7 +456,7 @@
 
     /* ── Responsivo: móviles grandes (iPhone Pro Max / XR ~414-430px) ── */
     @media (max-width: 600px) {
-      #modal-editar, #modal-turnar, #modal-rechazar { padding: 20px 10px; }
+      #modal-editar, #modal-turnar, #modal-rechazar, #modal-sugerir { padding: 20px 10px; }
       .modal-grid { grid-template-columns: 1fr; gap: 12px; }
 
       .t-header-row { padding: 12px 14px; gap: 6px; }
@@ -528,6 +566,9 @@
           <span class="seccion-titulo-eyebrow">Registro institucional</span>
           <h1 class="seccion-titulo-h1">Historial de Oficios</h1>
         </div>
+        <button type="button" class="btn-sugerir-turno" onclick="abrirSugerirTurno()">
+          <i class="ti ti-camera-search"></i> Identificar Área e Instrucción
+        </button>
       </div>
 
       <!-- Buscador -->
@@ -599,6 +640,28 @@
 
     </div>
   </main>
+
+  <!-- ══ MODAL: Identificar Área e Instrucción (js/sugerir-turno.js) ══ -->
+  <div id="modal-sugerir">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h2><i class="ti ti-camera-search"></i> Identificar Área e Instrucción</h2>
+        <button onclick="cerrarSugerirTurno()" title="Cerrar"><i class="ti ti-x"></i></button>
+      </div>
+      <div class="st-cuerpo">
+        <input type="file" id="st-foto" accept="image/*" capture="environment" multiple hidden>
+        <div id="st-inicio" class="st-inicio">
+          <p>Toma o sube la foto del oficio. Lo leo y, con la experiencia del historial, te digo a qué área va y con qué instrucción.</p>
+          <div class="st-botones">
+            <button type="button" class="st-btn st-btn-prim" onclick="stElegir(true)"><i class="ti ti-camera"></i> Abrir cámara</button>
+            <button type="button" class="st-btn" onclick="stElegir(false)"><i class="ti ti-upload"></i> Subir foto</button>
+          </div>
+        </div>
+        <div id="st-cargando" class="st-cargando" hidden><i class="ti ti-loader-2"></i> Leyendo el oficio y comparando con el historial…</div>
+        <div id="st-resultado" hidden></div>
+      </div>
+    </div>
+  </div>
 
   <!-- ══════════════════════════════════════
        MODAL DE EDICIÓN
@@ -844,11 +907,12 @@
   <script src="js/docs-extra.js"></script>
   <script src="js/visor-documento.js?v=5"></script>
   <script src="js/app.js?v=9"></script>
+  <script src="js/sugerir-turno.js?v=1"></script>
   <script src="js/lluvia.js?v=nav1"></script>
   <script src="js/menu-registro.js"></script>
   <script src="js/minisebiso-flotante.js?v=21"></script>
   <script src="js/minisebiso-asistente.js?v=3"></script>
-  <script src="js/asistente-extra.js?v=9"></script>
+  <script src="js/asistente-extra.js?v=10"></script>
   <script src="js/tablero-oficios.js?v=15"></script>
 </body>
 </html>
