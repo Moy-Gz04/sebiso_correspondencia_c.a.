@@ -1763,6 +1763,32 @@ Devuelve SOLO JSON: {"area":"...","instruccion":"...","confianza":"alta|media|ba
 
   return { sugerencia, parecidos };
 }
+/* Descarga un archivo de Drive a memoria (uso interno: análisis con IA). */
+async function bajarDeDrive(fileId, reintento = false) {
+  const token = await llaveDrive(reintento);
+  if (!token) return null;
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` } });
+  if (r.status === 401 && !reintento) return bajarDeDrive(fileId, true);
+  if (!r.ok) return null;
+  return { buffer: Buffer.from(await r.arrayBuffer()), mimeType: (r.headers.get("content-type") || "").split(";")[0] };
+}
+
+/* Mismo análisis inteligente que el botón "Identificar Área e Instrucción":
+   lee el documento escaneado del oficio y con eso sugiere con el historial. */
+async function sugerirTurnoDeOficio(o) {
+  let datos = o;
+  const id = /^https?:/i.test(o.ruta_doc1 || "") ? idArchivoDrive(o.ruta_doc1) : null;
+  if (id) {
+    try {
+      const arch = await bajarDeDrive(id);
+      if (arch && /^(image|application.pdf)/.test(arch.mimeType)) {
+        const leido = await extraerDatosOficioDeImagen(arch.buffer.toString("base64"), arch.mimeType, "turno");
+        datos = { ...o, ...Object.fromEntries(Object.entries(leido || {}).filter(([, v]) => v)) };
+      }
+    } catch (e) { console.warn(`⚠️  Lectura del oficio ${o.id} para sugerir turno:`, e.message); }
+  }
+  return sugerirTurnoDeTexto(datos);
+}
 app.post('/api/oficios/sugerir-turno', verifyToken, onlyCoordOrAdmin, upload.array('imagen', 10), async (req, res) => {
   try {
     const [img, ...resto] = req.files || [];
@@ -3386,9 +3412,9 @@ app.post('/api/oficios/generar-pdf', verifyToken, async (req, res) => {
     // oficios por turnar, para que la ventana de Turnar ya salga llena. No se toca
     // turnado_a para que el área no vea el oficio antes de turnarlo.
     const sugiriendo = Promise.all(oficios.map(async (o) => {
-        if (o.estatus !== 'por_turnar' || o.turnado_a || o.area_sugerida) return;
+        if (o.estatus !== 'por_turnar' || o.turnado_a) return;
         try {
-          const { sugerencia } = await sugerirTurnoDeTexto(o);
+          const { sugerencia } = await sugerirTurnoDeOficio(o);
           if (!sugerencia.area) return;
           o.area_sugerida = sugerencia.area; o.instruccion_sugerida = sugerencia.instruccion || '';
           await sql`UPDATE oficios SET area_sugerida = ${sugerencia.area.slice(0, 120)},
