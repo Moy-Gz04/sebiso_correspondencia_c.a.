@@ -223,6 +223,7 @@ function sinCache(res) {
 const SCRIPT_CAIDO = `<script>window.SBIS_CAIDOS=${JSON.stringify(USUARIOS_CAIDOS)};</script><script src="/js/sistema-caido.js"></script>`;
 
 app.get('/sistema-caido', (req, res) => {
+  if (!USUARIOS_CAIDOS.length) return res.redirect('/login');
   sinCache(res);
   res.sendFile(path.join(__dirname, 'public', 'sistema-caido.html'));
 });
