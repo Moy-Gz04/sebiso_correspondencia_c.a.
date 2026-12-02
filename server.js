@@ -9,6 +9,7 @@ import helmet            from 'helmet';
 import rateLimit         from 'express-rate-limit';
 import multer             from 'multer';
 import path              from 'path';
+import fsCaido           from 'fs';
 import { fileURLToPath } from 'url';
 import { neon }          from '@neondatabase/serverless';
 import dotenv            from 'dotenv';
@@ -17,6 +18,9 @@ import jwt                from 'jsonwebtoken';
 import { randomUUID, randomBytes } from 'crypto';
 
 dotenv.config();
+
+/* Usuarios bloqueados con la pantalla "Sistema caído" (temporal). 80 = Sara. */
+const USUARIOS_CAIDOS = [80];
 
 /* Normaliza APPS_SCRIPT_URL: algunos paneles (p. ej. Render) dejan pegar
    el valor con el nombre de la variable delante ("APPS_SCRIPT_URL = https://…")
@@ -213,10 +217,23 @@ function sinCache(res) {
   res.set('Expires', '0');
 }
 
+/* ══ SISTEMA CAÍDO (temporal) ══
+   Usuarios que solo ven la pantalla "Sistema caído" y no pueden hacer
+   nada (toda la API les responde 503). Para quitarlo: vaciar la lista. */
+const SCRIPT_CAIDO = `<script>window.SBIS_CAIDOS=${JSON.stringify(USUARIOS_CAIDOS)};</script><script src="/js/sistema-caido.js"></script>`;
+
+app.get('/sistema-caido', (req, res) => {
+  sinCache(res);
+  res.sendFile(path.join(__dirname, 'public', 'sistema-caido.html'));
+});
+
 PAGINAS.forEach(pagina => {
   app.get(`/${pagina}`, (req, res) => {
     sinCache(res);
-    res.sendFile(path.join(__dirname, 'public', `${pagina}.html`));
+    const archivo = path.join(__dirname, 'public', `${pagina}.html`);
+    if (!USUARIOS_CAIDOS.length) return res.sendFile(archivo);
+    const html = fsCaido.readFileSync(archivo, 'utf8').replace('<head>', '<head>' + SCRIPT_CAIDO);
+    res.type('html').send(html);
   });
   // Compatibilidad con enlaces/marcadores antiguos que usaban .html
   app.get(`/${pagina}.html`, (req, res) => res.redirect(301, `/${pagina}`));
@@ -911,6 +928,8 @@ function verifyToken(req, res, next) {
   if (!token) return res.status(401).json({ mensaje: 'Token requerido.' });
   try {
     req.user = jwt.verify(token, process.env.JWT_SECRET);
+    if (USUARIOS_CAIDOS.includes(req.user.id))
+      return res.status(503).json({ mensaje: 'Sistema caído.', sistemaCaido: true });
     registrarActividad(req.user);
     next();
   }
