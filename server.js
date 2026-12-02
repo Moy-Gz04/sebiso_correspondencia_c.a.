@@ -20,7 +20,7 @@ import { randomUUID, randomBytes } from 'crypto';
 dotenv.config();
 
 /* Usuarios bloqueados con la pantalla "Sistema caído" (temporal). 80 = Sara. */
-const USUARIOS_CAIDOS = [80];
+const USUARIOS_CAIDOS = [];
 
 /* Normaliza APPS_SCRIPT_URL: algunos paneles (p. ej. Render) dejan pegar
    el valor con el nombre de la variable delante ("APPS_SCRIPT_URL = https://…")
