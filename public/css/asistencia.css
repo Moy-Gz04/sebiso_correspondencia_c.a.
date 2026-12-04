@@ -314,3 +314,29 @@
 .as-tag-hon { background: #FFF1D6; color: #8a5a00; border: 1px solid #F0D49A; display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
 .as-tag-hon i { font-size: 12px; }
 .as-tag-fuera { background: #eef0f3; color: #556; border: 1px solid #dde0e6; vertical-align: middle; }
+
+/* Incidencias: todas de corrido, con el encabezado fijo al bajar */
+.as-tabla-larga { overflow: visible; }
+.as-tabla-larga .as-tabla th { position: sticky; top: var(--as-top, 0px); z-index: 2; box-shadow: 0 1px 0 var(--borde); }
+.as-tabla-larga .as-tabla th:first-child { border-top-left-radius: 12px; }
+.as-tabla-larga .as-tabla th:last-child { border-top-right-radius: 12px; }
+/* overflow-x:hidden (styles.css) vuelve a main un contenedor de scroll y rompe el sticky; clip recorta igual sin romperlo */
+body, .main-contenido { overflow-x: clip; }
+
+/* PDFs generados */
+.as-pdf-ico { width: 34px; height: 34px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-size: 18px; background: #fce4ec; color: #8c1212; }
+.as-pdf-ico.lic { background: var(--dorado-claro); color: var(--dorado-oscuro); }
+.as-pdf-nombre { font-weight: 700; font-size: 12.5px; }
+.as-tag-vig { background: var(--verde-claro); color: var(--verde-ok); }
+.as-modal-pdf { max-width: 1100px; height: calc(100vh - 32px); max-height: 900px; display: flex; flex-direction: column; }
+.as-visor { flex: 1; width: 100%; border: none; background: #525659; }
+.as-modal-head-acc { display: flex; align-items: center; gap: 8px; }
+.as-modal-head h2 span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; display: inline-block; }
+.as-btn-head { display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: #fff; border-radius: 999px; padding: 6px 14px; font: 700 12px 'Montserrat', sans-serif; cursor: pointer; }
+.as-btn-head:hover { background: rgba(255,255,255,.25); }
+
+/* Pestañas + barra de filtros fijas al hacer scroll (debajo del menú) */
+.as-tabs { position: sticky; top: var(--as-top, 0px); z-index: 21; box-shadow: 0 -12px 0 0 #fff, 0 14px 0 0 #fff; }
+.as-barra { position: sticky; top: calc(var(--as-top, 0px) + var(--as-tabs-h, 0px)); z-index: 20; box-shadow: 0 12px 0 0 #fff; }
+.as-tabla-larga .as-tabla th { top: calc(var(--as-top, 0px) + var(--as-tabs-h, 0px) + var(--as-barra-h, 0px)) !important; }
+@media (max-width: 760px) { .as-tabs, .as-barra { position: static; box-shadow: none; } .as-tabla-larga .as-tabla th { position: static; } }

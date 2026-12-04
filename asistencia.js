@@ -142,6 +142,18 @@ export function registrarAsistencia(app, { sql, verifyToken, manejarError }) {
       registros  INTEGER NOT NULL DEFAULT 0,
       usuario_id INTEGER
     )`;
+    /* Cada PDF generado se guarda para consultarlo, descargarlo o borrarlo después. */
+    await sql`CREATE TABLE IF NOT EXISTS asis_pdfs (
+      id         SERIAL PRIMARY KEY,
+      quincena   VARCHAR(10) NOT NULL,
+      seccion    VARCHAR(5)  NOT NULL,
+      archivo    VARCHAR(200) NOT NULL,
+      registros  INTEGER NOT NULL DEFAULT 0,
+      tamano     INTEGER NOT NULL DEFAULT 0,
+      pdf        BYTEA NOT NULL,
+      usuario_id INTEGER,
+      generado   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`;
   })().catch(err => console.error('⚠️  No se pudo preparar Control de Asistencia:', err.message));
 
   function soloAsistencia(req, res, next) {
@@ -364,11 +376,52 @@ export function registrarAsistencia(app, { sql, verifyToken, manejarError }) {
                   ON CONFLICT (quincena) DO UPDATE SET generado = NOW(), registros = EXCLUDED.registros, usuario_id = EXCLUDED.usuario_id`;
       }
       const archivo = nombreArchivo(q, seccion);
+      const [guardado] = await sql`
+        INSERT INTO asis_pdfs (quincena, seccion, archivo, registros, tamano, pdf, usuario_id)
+        VALUES (${q}, ${seccion}, ${archivo}, ${renglones.length}, ${pdf.length}, ${pdf}, ${req.user.id})
+        RETURNING id`;
+      res.set('X-Pdf-Id', String(guardado.id));
       res.set('Content-Type', 'application/pdf');
       res.set('Content-Disposition', `attachment; filename="${archivo.normalize('NFD').replace(/[̀-ͯ]/g, '')}"; filename*=UTF-8''${encodeURIComponent(archivo)}`);
       res.set('Cache-Control', 'no-store');
       res.send(pdf);
     } catch (err) { manejarError(res, err, 'No se pudo generar el PDF.'); }
+  });
+
+  /* ── PDFs generados (archivo) ── */
+  app.get('/api/asistencia/pdfs', guard, async (req, res) => {
+    try {
+      const filas = await sql`
+        SELECT id, quincena, seccion, archivo, registros, tamano, generado
+        FROM asis_pdfs ORDER BY generado DESC`;
+      res.json({ items: filas });
+    } catch (err) { manejarError(res, err, 'No se pudieron leer los PDF.'); }
+  });
+
+  app.get('/api/asistencia/pdfs/:id', guard, async (req, res) => {
+    try {
+      const [f] = await sql`SELECT archivo, pdf FROM asis_pdfs WHERE id = ${+req.params.id}`;
+      if (!f) return res.status(404).json({ mensaje: 'Ese PDF ya no existe.' });
+      const modo = req.query.descargar ? 'attachment' : 'inline';
+      res.set('Content-Type', 'application/pdf');
+      res.set('Content-Disposition', `${modo}; filename="${f.archivo.normalize('NFD').replace(/[̀-ͯ]/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.archivo)}`);
+      res.set('Cache-Control', 'no-store');
+      res.send(Buffer.from(f.pdf));
+    } catch (err) { manejarError(res, err, 'No se pudo abrir el PDF.'); }
+  });
+
+  /* Borrar un PDF. Si era el último RI de esa quincena, la quincena deja de
+     contar como «generada» (lo capturado tarde vuelve a ir en ella). */
+  app.delete('/api/asistencia/pdfs/:id', guard, async (req, res) => {
+    try {
+      const [f] = await sql`DELETE FROM asis_pdfs WHERE id = ${+req.params.id} RETURNING quincena, seccion`;
+      if (!f) return res.status(404).json({ mensaje: 'Ese PDF ya no existe.' });
+      if (f.seccion === 'ri') {
+        const [{ n }] = await sql`SELECT COUNT(*)::int AS n FROM asis_pdfs WHERE quincena = ${f.quincena} AND seccion = 'ri'`;
+        if (!n) await sql`DELETE FROM asis_ri_generados WHERE quincena = ${f.quincena}`;
+      }
+      res.json({ ok: true });
+    } catch (err) { manejarError(res, err, 'No se pudo borrar el PDF.'); }
   });
 }
 

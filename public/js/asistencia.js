@@ -87,7 +87,18 @@ async function apiJSON(url, op = {}) {
   return data;
 }
 
+/* Alturas de lo que queda fijo arriba (menú, pestañas, barra de filtros),
+   para que cada capa se pegue justo debajo de la anterior. */
+function fijarTope() {
+  const raiz = document.documentElement.style;
+  raiz.setProperty('--as-top', (document.querySelector('.barra-menu')?.offsetHeight || 0) + 'px');
+  raiz.setProperty('--as-tabs-h', (document.querySelector('.as-tabs')?.offsetHeight || 0) + 14 + 'px');
+  const barra = document.querySelector('.as-panel:not([hidden]) .as-barra');
+  raiz.setProperty('--as-barra-h', (barra ? barra.offsetHeight + 12 : 0) + 'px');
+}
 async function iniciar() {
+  // El encabezado de la tabla de incidencias se queda pegado debajo del menú (que también es fijo)
+  fijarTope(); window.addEventListener('resize', fijarTope);
   TOKEN = localStorage.getItem('sbis_token');
   try { USUARIO = JSON.parse(localStorage.getItem('sbis_usuario') || 'null'); } catch { USUARIO = null; }
   if (!TOKEN || !USUARIO) { location.href = '/login'; return; }
@@ -107,7 +118,7 @@ async function iniciar() {
   // Sugerencia: el RI que toca es el de la quincena actual
   $('r-quin').value = CAT.quincenaActual; $('i-quin').value = CAT.quincenaActual;
   const tab = (location.hash || '').slice(1);
-  verTab(['capturar', 'incidencias', 'personal', 'ri'].includes(tab) ? tab : 'capturar');
+  verTab(['capturar', 'incidencias', 'personal', 'pdfs', 'ri'].includes(tab) ? tab : 'capturar');
 }
 
 function listaQuincenas() {
@@ -141,11 +152,13 @@ function llenarSelects() {
 function verTab(tab) {
   TAB = tab;
   document.querySelectorAll('.as-tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  ['capturar', 'incidencias', 'personal', 'ri'].forEach(t => $('tab-' + t).hidden = t !== tab);
+  ['capturar', 'incidencias', 'personal', 'pdfs', 'ri'].forEach(t => $('tab-' + t).hidden = t !== tab);
   history.replaceState(null, '', '#' + tab);
+  fijarTope();
   if (tab === 'incidencias') cargarIncidencias();
   if (tab === 'personal') pintarPersonal(1);
   if (tab === 'ri') cargarResumenRI();
+  if (tab === 'pdfs') cargarPdfs();
   if (tab === 'capturar') { actualizarContador(); setTimeout(() => $('c-buscar').focus(), 50); }
 }
 
@@ -293,7 +306,7 @@ function pintarIncidencias(pag) {
   const lista = incidenciasFiltradas();
   const nHon = lista.filter(esHonorarios).length;
   $('i-total').textContent = `${lista.length} registro${lista.length === 1 ? '' : 's'}${nHon && nHon < lista.length ? ` · ${nHon} de honorarios` : ''}`;
-  const pagina = lista.slice((PAG.i - 1) * POR_PAG, PAG.i * POR_PAG);
+  const pagina = lista; // todas de corrido, sin páginas
   $('i-body').innerHTML = pagina.length ? pagina.map(i => `
     <tr>
       <td class="as-num">${esc(numSinCeros(i.num_empleado) || '—')}</td>
@@ -306,7 +319,7 @@ function pintarIncidencias(pag) {
         <button class="as-btn-mini peligro" title="Eliminar" onclick="confirmarEliminarInc(${i.id})"><i class="ti ti-trash"></i></button>
       </td>
     </tr>`).join('') : '<tr><td colspan="6" class="as-tabla-vacia">No hay incidencias con esos filtros.</td></tr>';
-  pintarPaginas('i-paginas', lista.length, PAG.i, 'pintarIncidencias');
+  $('i-paginas').innerHTML = '';
 }
 function pintarPaginas(id, total, actual, fn) {
   const n = Math.ceil(total / POR_PAG);
@@ -362,7 +375,7 @@ function pintarPersonal(pag) {
   if (pag) PAG.p = pag;
   const lista = personalFiltrado();
   $('p-total').textContent = `${lista.length} persona${lista.length === 1 ? '' : 's'}`;
-  const pagina = lista.slice((PAG.p - 1) * POR_PAG, PAG.p * POR_PAG);
+  const pagina = lista; // de corrido, sin páginas
   $('p-body').innerHTML = pagina.length ? pagina.map(p => `
     <tr>
       <td class="as-num">${esc(numSinCeros(p.num_empleado) || '—')}</td>
@@ -375,7 +388,7 @@ function pintarPersonal(pag) {
         <button class="as-btn-mini" title="Editar" onclick="abrirPersona(${p.id})"><i class="ti ti-edit"></i></button>
       </td>
     </tr>`).join('') : '<tr><td colspan="6" class="as-tabla-vacia">Sin resultados.</td></tr>';
-  pintarPaginas('p-paginas', lista.length, PAG.p, 'pintarPersonal');
+  $('p-paginas').innerHTML = '';
 }
 function abrirPersona(id) {
   const p = id ? PERSONAL.find(x => x.id === id) : null;
@@ -470,7 +483,7 @@ async function descargarPDF(seccion) {
     a.download = btn.dataset.archivo || 'RI.pdf';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    toast('PDF descargado.');
+    toast('PDF descargado y guardado en «PDFs generados».');
     if (seccion === 'ri') {
       const gen = CAT.generados.find(g => g.quincena === q);
       if (!gen) CAT.generados.push({ quincena: q, generado: new Date().toISOString() });
@@ -480,10 +493,80 @@ async function descargarPDF(seccion) {
   finally { btn.innerHTML = html; btn.disabled = false; }
 }
 
+/* ═══ PDFs GENERADOS ═══ */
+let PDFS = [];
+async function cargarPdfs() {
+  $('f-body').innerHTML = '<tr><td colspan="6" class="as-tabla-vacia">Cargando…</td></tr>';
+  try { PDFS = (await apiJSON(API + '/asistencia/pdfs')).items; pintarPdfs(); }
+  catch (e) { toast(e.message, true); }
+}
+function pintarPdfs() {
+  const f = $('f-tipo').value;
+  const lista = PDFS.filter(p => !f || p.seccion === f);
+  $('f-total').textContent = `${lista.length} PDF${lista.length === 1 ? '' : 's'}`;
+  // El más reciente de cada quincena/tipo se marca como «Vigente»
+  const vistos = new Set();
+  $('f-body').innerHTML = lista.length ? lista.map(p => {
+    const clave = p.quincena + p.seccion, vigente = !vistos.has(clave); vistos.add(clave);
+    return `<tr>
+      <td><span class="as-pdf-ico ${p.seccion}"><i class="ti ti-file-type-pdf"></i></span></td>
+      <td><b class="as-pdf-nombre">${esc(p.archivo)}</b><span class="as-sub">${p.seccion === 'lic' ? 'Licencias' : 'Registro de Incidencias'} · ${(p.tamano / 1024).toFixed(0)} KB ${vigente ? '<span class="as-tag as-tag-vig">Vigente</span>' : '<span class="as-tag">Versión anterior</span>'}</span></td>
+      <td>${esc(etiquetaQuincena(p.quincena, true))}</td>
+      <td class="as-num">${p.registros}</td>
+      <td>${new Date(p.generado).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}</td>
+      <td class="as-acc">
+        <button class="as-btn-mini" title="Ver" onclick="verPdf(${p.id})"><i class="ti ti-eye"></i></button>
+        <button class="as-btn-mini" title="Descargar" onclick="descargarPdfGuardado(${p.id})"><i class="ti ti-download"></i></button>
+        <button class="as-btn-mini peligro" title="Borrar" onclick="confirmarBorrarPdf(${p.id})"><i class="ti ti-trash"></i></button>
+      </td></tr>`;
+  }).join('') : '<tr><td colspan="6" class="as-tabla-vacia">Aún no hay PDFs. Se guardan solos cada vez que generas uno en «Generar RI».</td></tr>';
+}
+async function blobPdf(id) {
+  const res = await apiFetch(`${API}/asistencia/pdfs/${id}`);
+  if (!res.ok) { let m = 'No se pudo abrir el PDF.'; try { m = (await res.json()).mensaje || m; } catch {} throw new Error(m); }
+  return URL.createObjectURL(new Blob([await res.blob()], { type: 'application/pdf' }));
+}
+let VISOR_URL = null;
+async function verPdf(id) {
+  const p = PDFS.find(x => x.id === id); if (!p) return;
+  $('mv-titulo').textContent = p.archivo.replace(/\.pdf$/i, '');
+  $('mv-descargar').onclick = () => descargarPdfGuardado(id);
+  abrirModal('m-pdf');
+  try { VISOR_URL = await blobPdf(id); $('mv-frame').src = VISOR_URL; }
+  catch (e) { cerrarVisor(); toast(e.message, true); }
+}
+function cerrarVisor() {
+  cerrarModal('m-pdf'); $('mv-frame').src = 'about:blank';
+  if (VISOR_URL) { URL.revokeObjectURL(VISOR_URL); VISOR_URL = null; }
+}
+async function descargarPdfGuardado(id) {
+  const p = PDFS.find(x => x.id === id); if (!p) return;
+  try {
+    const url = await blobPdf(id);
+    const a = document.createElement('a'); a.href = url; a.download = p.archivo;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) { toast(e.message, true); }
+}
+function confirmarBorrarPdf(id) {
+  const p = PDFS.find(x => x.id === id); if (!p) return;
+  $('mc-titulo').textContent = '¿Borrar este PDF?';
+  $('mc-msg').textContent = `${p.archivo} — generado el ${new Date(p.generado).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}. Las incidencias no se borran; puedes volver a generarlo.`;
+  $('mc-ok').onclick = async () => {
+    try {
+      await apiJSON(`${API}/asistencia/pdfs/${id}`, { method: 'DELETE' });
+      cerrarModal('m-conf'); toast('PDF borrado.');
+      PDFS = PDFS.filter(x => x.id !== id); pintarPdfs();
+      CAT = await apiJSON(API + '/asistencia/catalogos').catch(() => CAT);
+    } catch (e) { toast(e.message, true); }
+  };
+  abrirModal('m-conf');
+}
+
 /* ── Modales ── */
 function abrirModal(id) { $(id).classList.add('visible'); }
 function cerrarModal(id) { $(id).classList.remove('visible'); }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.as-overlay.visible').forEach(m => m.classList.remove('visible')); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('m-pdf').classList.contains('visible')) cerrarVisor(); document.querySelectorAll('.as-overlay.visible').forEach(m => m.classList.remove('visible')); } });
 document.querySelectorAll('.as-overlay').forEach(o => o.addEventListener('mousedown', e => { if (e.target === o) o.classList.remove('visible'); }));
 
 window.addEventListener('pageshow', e => { if (e.persisted && !localStorage.getItem('sbis_token')) location.href = '/login'; });

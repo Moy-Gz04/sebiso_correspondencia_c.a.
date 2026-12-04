@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Control de Asistencia — Correspondencia C.A. SEBISO</title>
   <link rel="stylesheet" href="css/styles.css?v=20"/>
-  <link rel="stylesheet" href="css/asistencia.css?v=3"/>
+  <link rel="stylesheet" href="css/asistencia.css?v=6"/>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css"/>
 </head>
@@ -64,6 +64,7 @@
         <button class="as-tab on" data-tab="capturar" onclick="verTab('capturar')"><i class="ti ti-pencil-plus"></i> Capturar</button>
         <button class="as-tab" data-tab="incidencias" onclick="verTab('incidencias')"><i class="ti ti-list-details"></i> Incidencias</button>
         <button class="as-tab" data-tab="personal" onclick="verTab('personal')"><i class="ti ti-users"></i> Personal</button>
+        <button class="as-tab" data-tab="pdfs" onclick="verTab('pdfs')"><i class="ti ti-folder"></i> PDFs generados</button>
         <button class="as-tab as-tab-ri" data-tab="ri" onclick="verTab('ri')"><i class="ti ti-file-type-pdf"></i> Generar RI</button>
       </div>
 
@@ -127,7 +128,7 @@
           <div class="as-buscar-mini"><i class="ti ti-search"></i><input id="i-buscar" type="text" placeholder="Buscar persona" oninput="pintarIncidencias(1)"/></div>
           <span class="as-total" id="i-total"></span>
         </div>
-        <div class="as-tabla-wrap">
+        <div class="as-tabla-wrap as-tabla-larga">
           <table class="as-tabla">
             <thead><tr><th>Núm.</th><th>Nombre</th><th>Tipo</th><th>Fechas</th><th>Días</th><th></th></tr></thead>
             <tbody id="i-body"></tbody>
@@ -148,13 +149,30 @@
           <span class="as-total" id="p-total"></span>
           <button class="as-btn as-btn-pri" onclick="abrirPersona()"><i class="ti ti-user-plus"></i> Agregar persona</button>
         </div>
-        <div class="as-tabla-wrap">
+        <div class="as-tabla-wrap as-tabla-larga">
           <table class="as-tabla">
             <thead><tr><th>Núm.</th><th>Nombre</th><th>R.F.C.</th><th>Clasificación</th><th>Adscripción</th><th></th></tr></thead>
             <tbody id="p-body"></tbody>
           </table>
         </div>
         <div class="as-paginas" id="p-paginas"></div>
+      </section>
+
+      <!-- ══ PDFs GENERADOS ══ -->
+      <section class="as-panel" id="tab-pdfs" hidden>
+        <div class="as-barra">
+          <select id="f-tipo" class="as-select" onchange="pintarPdfs()">
+            <option value="">RI y Licencias</option><option value="ri">Solo RI</option><option value="lic">Solo Licencias</option>
+          </select>
+          <span class="as-total" id="f-total"></span>
+          <button class="as-btn as-btn-pri" onclick="verTab('ri')"><i class="ti ti-file-plus"></i> Generar nuevo</button>
+        </div>
+        <div class="as-tabla-wrap as-tabla-larga">
+          <table class="as-tabla">
+            <thead><tr><th></th><th>Archivo</th><th>Quincena</th><th>Renglones</th><th>Generado</th><th></th></tr></thead>
+            <tbody id="f-body"></tbody>
+          </table>
+        </div>
       </section>
 
       <!-- ══ GENERAR RI ══ -->
@@ -256,6 +274,19 @@
     </div>
   </div>
 
+  <!-- ══ MODAL: VER PDF ══ -->
+  <div class="as-overlay" id="m-pdf">
+    <div class="as-modal as-modal-pdf">
+      <div class="as-modal-head"><h2><i class="ti ti-file-type-pdf"></i> <span id="mv-titulo">PDF</span></h2>
+        <div class="as-modal-head-acc">
+          <button class="as-btn-head" id="mv-descargar" title="Descargar"><i class="ti ti-download"></i> Descargar</button>
+          <button class="as-x" onclick="cerrarVisor()" title="Cerrar"><i class="ti ti-x"></i></button>
+        </div>
+      </div>
+      <iframe id="mv-frame" class="as-visor" title="Vista del PDF"></iframe>
+    </div>
+  </div>
+
   <!-- ══ MODAL: CONFIRMAR ══ -->
   <div class="as-overlay" id="m-conf">
     <div class="as-modal as-modal-chico">
@@ -286,6 +317,6 @@
   </footer>
 
   <script src="js/as-select.js?v=1"></script>
-  <script src="js/asistencia.js?v=3"></script>
+  <script src="js/asistencia.js?v=6"></script>
 </body>
 </html>
