@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<link rel="icon" type="image/png" href="/img/favicon-hidalgo.png?v=2">
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Control de Asistencia — Correspondencia C.A. SEBISO</title>
+  <link rel="stylesheet" href="css/styles.css?v=20"/>
+  <link rel="stylesheet" href="css/asistencia.css?v=2"/>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css"/>
+</head>
+<body>
+
+  <header class="header-institucional">
+    <div class="header-banda-superior">
+      <div class="header-emblema">
+        <img src="img/logo-hidalgo.png" alt="Escudo Secretaría de Bienestar e Inclusión Social"
+             onerror="this.replaceWith(Object.assign(document.createElement('i'),{className:'ti ti-building-bank'}))"/>
+      </div>
+      <div class="header-texto">
+        <span class="header-gobierno">GOBIERNO DEL ESTADO DE HIDALGO</span>
+        <span class="header-secretaria">Secretaría de Bienestar e Inclusión Social</span>
+      </div>
+      <div class="header-spacer"></div>
+      <div class="header-derecha">
+        <span id="header-usuario"></span>
+        <div class="header-fecha" id="header-fecha"></div>
+        <button onclick="cerrarSesion()" class="btn-cerrar-sesion">
+          <i class="ti ti-logout"></i> Cerrar sesión
+        </button>
+      </div>
+    </div>
+    <div class="header-banda-tricolor">
+      <div class="banda guinda"></div>
+      <div class="banda dorada"></div>
+      <div class="banda guinda-oscuro"></div>
+    </div>
+  </header>
+
+  <nav class="barra-menu">
+    <div class="menu-container">
+      <span class="menu-label">MENÚ</span>
+      <ul class="menu-lista">
+        <li><a style="cursor:pointer" class="menu-item" onclick="location.href='/usuario'">Mi Bandeja</a></li>
+        <li><a style="cursor:pointer" class="menu-item" onclick="location.href='/minutario'">Minutario</a></li>
+        <li><a style="cursor:pointer" class="menu-item active" onclick="location.href='/asistencia'">Control de Asistencia</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <main class="main-contenido">
+    <div class="contenido-wrapper">
+
+      <div class="seccion-titulo-bloque">
+        <div class="seccion-titulo-txt">
+          <span class="seccion-titulo-eyebrow">Recursos Humanos</span>
+          <h1 class="seccion-titulo-h1">Control de Asistencia</h1>
+        </div>
+      </div>
+
+      <!-- Secciones: una a la vez -->
+      <div class="as-tabs" role="tablist">
+        <button class="as-tab on" data-tab="capturar" onclick="verTab('capturar')"><i class="ti ti-pencil-plus"></i> Capturar</button>
+        <button class="as-tab" data-tab="incidencias" onclick="verTab('incidencias')"><i class="ti ti-list-details"></i> Incidencias</button>
+        <button class="as-tab" data-tab="personal" onclick="verTab('personal')"><i class="ti ti-users"></i> Personal</button>
+        <button class="as-tab as-tab-ri" data-tab="ri" onclick="verTab('ri')"><i class="ti ti-file-type-pdf"></i> Generar RI</button>
+      </div>
+
+      <!-- ══ CAPTURAR ══ -->
+      <section class="as-panel" id="tab-capturar">
+        <div class="as-card">
+          <div class="as-grid-3">
+            <div class="as-campo">
+              <label for="c-tipo">Tipo de incidencia</label>
+              <select id="c-tipo" onchange="actualizarQuincenaCaptura()"></select>
+            </div>
+            <div class="as-campo">
+              <label for="c-ini">Fecha de inicio</label>
+              <input type="date" id="c-ini" onchange="alCambiarInicio()"/>
+            </div>
+            <div class="as-campo">
+              <label for="c-fin">Fecha de término</label>
+              <input type="date" id="c-fin" onchange="actualizarResumenFechas()"/>
+            </div>
+          </div>
+          <div class="as-grid-3">
+            <div class="as-campo">
+              <label for="c-quin">Se reporta en</label>
+              <select id="c-quin"></select>
+              <span class="as-ayuda" id="c-quin-ayuda"></span>
+            </div>
+            <div class="as-campo">
+              <label>Así saldrá en el RI</label>
+              <div class="as-preview" id="c-preview">—</div>
+            </div>
+            <div class="as-campo">
+              <label for="c-obs">Observaciones (opcional)</label>
+              <input id="c-obs" type="text" maxlength="400" placeholder="Ej. número de oficio de comisión"/>
+            </div>
+          </div>
+
+          <div class="as-campo">
+            <label for="c-buscar">Personas <span class="as-ayuda-inline">(puedes agregar varias: un oficio de comisión con varias personas se captura de una vez)</span></label>
+            <div class="as-buscar-persona">
+              <i class="ti ti-search"></i>
+              <input id="c-buscar" type="text" autocomplete="off" placeholder="Nombre, número de empleado o RFC" oninput="sugerirPersonas(this.value)" onkeydown="teclaSugerencias(event)"/>
+              <div class="as-sugerencias" id="c-sugerencias"></div>
+            </div>
+            <div class="as-elegidas" id="c-elegidas"><span class="as-vacio-mini">Nadie seleccionado todavía</span></div>
+          </div>
+
+          <div class="as-acciones">
+            <span class="as-contador" id="c-contador"></span>
+            <button class="as-btn as-btn-sec" onclick="limpiarCaptura()"><i class="ti ti-eraser"></i> Limpiar</button>
+            <button class="as-btn as-btn-pri" id="c-guardar" onclick="guardarCaptura()"><i class="ti ti-device-floppy"></i> Guardar incidencia</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ INCIDENCIAS ══ -->
+      <section class="as-panel" id="tab-incidencias" hidden>
+        <div class="as-barra">
+          <select id="i-quin" onchange="cargarIncidencias()" class="as-select"></select>
+          <select id="i-tipo" onchange="pintarIncidencias(1)" class="as-select"><option value="">Todos los tipos</option></select>
+          <div class="as-buscar-mini"><i class="ti ti-search"></i><input id="i-buscar" type="text" placeholder="Buscar persona" oninput="pintarIncidencias(1)"/></div>
+          <span class="as-total" id="i-total"></span>
+        </div>
+        <div class="as-tabla-wrap">
+          <table class="as-tabla">
+            <thead><tr><th>Núm.</th><th>Nombre</th><th>Tipo</th><th>Fechas</th><th>Días</th><th></th></tr></thead>
+            <tbody id="i-body"></tbody>
+          </table>
+        </div>
+        <div class="as-paginas" id="i-paginas"></div>
+      </section>
+
+      <!-- ══ PERSONAL ══ -->
+      <section class="as-panel" id="tab-personal" hidden>
+        <div class="as-barra">
+          <div class="as-buscar-mini as-buscar-ancho"><i class="ti ti-search"></i><input id="p-buscar" type="text" placeholder="Buscar por nombre, número, RFC o área" oninput="pintarPersonal(1)"/></div>
+          <select id="p-filtro" class="as-select" onchange="pintarPersonal(1)">
+            <option value="activos">Activos</option>
+            <option value="bajas">Bajas</option>
+            <option value="todos">Todos</option>
+          </select>
+          <span class="as-total" id="p-total"></span>
+          <button class="as-btn as-btn-pri" onclick="abrirPersona()"><i class="ti ti-user-plus"></i> Agregar persona</button>
+        </div>
+        <div class="as-tabla-wrap">
+          <table class="as-tabla">
+            <thead><tr><th>Núm.</th><th>Nombre</th><th>R.F.C.</th><th>Clasificación</th><th>Adscripción</th><th></th></tr></thead>
+            <tbody id="p-body"></tbody>
+          </table>
+        </div>
+        <div class="as-paginas" id="p-paginas"></div>
+      </section>
+
+      <!-- ══ GENERAR RI ══ -->
+      <section class="as-panel" id="tab-ri" hidden>
+        <div class="as-card as-ri">
+          <div class="as-ri-top">
+            <div class="as-campo as-ri-quin">
+              <label for="r-quin">Quincena</label>
+              <select id="r-quin" onchange="cargarResumenRI()"></select>
+            </div>
+            <div class="as-ri-estado" id="r-estado"></div>
+          </div>
+          <div class="as-kpis">
+            <div class="as-kpi"><span class="as-kpi-num" id="r-ri">—</span><span class="as-kpi-lbl">renglones en el RI</span></div>
+            <div class="as-kpi"><span class="as-kpi-num" id="r-lic">—</span><span class="as-kpi-lbl">licencias (reporte aparte)</span></div>
+            <div class="as-kpi as-kpi-suave"><span class="as-kpi-num" id="r-sin">—</span><span class="as-kpi-lbl">no van al RI (honorarios)</span></div>
+          </div>
+          <div class="as-por-tipo" id="r-tipos"></div>
+          <div class="as-acciones as-acciones-ri">
+            <button class="as-btn as-btn-sec" id="r-btn-lic" onclick="descargarPDF('lic')"><i class="ti ti-file-download"></i> Generar Licencias (PDF)</button>
+            <button class="as-btn as-btn-pri as-btn-grande" id="r-btn-ri" onclick="descargarPDF('ri')"><i class="ti ti-file-type-pdf"></i> Generar RI (PDF)</button>
+          </div>
+          <p class="as-nota"><i class="ti ti-info-circle"></i> El RI sale con el formato de la Oficialía Mayor: logos, 20 renglones por hoja, «COMISIÓN» y «ASISTENCIA MÉDICA» como nombre oficial y las fechas en texto. Lo que captures después de generarlo se va solo a la quincena que sigue abierta.</p>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- ══ MODAL: EDITAR INCIDENCIA ══ -->
+  <div class="as-overlay" id="m-inc">
+    <div class="as-modal">
+      <div class="as-modal-head"><h2><i class="ti ti-edit"></i> Editar incidencia</h2><button class="as-x" onclick="cerrarModal('m-inc')" title="Cerrar"><i class="ti ti-x"></i></button></div>
+      <div class="as-modal-body">
+        <p class="as-modal-persona" id="mi-persona"></p>
+        <div class="as-campo"><label for="mi-tipo">Tipo</label><select id="mi-tipo"></select></div>
+        <div class="as-grid-2">
+          <div class="as-campo"><label for="mi-ini">Inicio</label><input type="date" id="mi-ini"/></div>
+          <div class="as-campo"><label for="mi-fin">Término</label><input type="date" id="mi-fin"/></div>
+        </div>
+        <div class="as-campo"><label for="mi-quin">Se reporta en</label><select id="mi-quin"></select></div>
+        <div class="as-campo"><label for="mi-obs">Observaciones</label><input type="text" id="mi-obs" maxlength="400"/></div>
+      </div>
+      <div class="as-modal-foot">
+        <button class="as-btn as-btn-sec" onclick="cerrarModal('m-inc')">Cancelar</button>
+        <button class="as-btn as-btn-pri" onclick="guardarEdicionInc()"><i class="ti ti-device-floppy"></i> Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: PERSONA ══ -->
+  <div class="as-overlay" id="m-per">
+    <div class="as-modal as-modal-ancho">
+      <div class="as-modal-head"><h2><i class="ti ti-user"></i> <span id="mp-titulo">Persona</span></h2><button class="as-x" onclick="cerrarModal('m-per')" title="Cerrar"><i class="ti ti-x"></i></button></div>
+      <div class="as-modal-body">
+        <div class="as-grid-3">
+          <div class="as-campo"><label for="mp-nombre">Nombre(s)</label><input id="mp-nombre"/></div>
+          <div class="as-campo"><label for="mp-ap">Apellido paterno</label><input id="mp-ap"/></div>
+          <div class="as-campo"><label for="mp-am">Apellido materno</label><input id="mp-am"/></div>
+        </div>
+        <div class="as-grid-3">
+          <div class="as-campo"><label for="mp-num">Núm. de empleado</label><input id="mp-num" inputmode="numeric"/></div>
+          <div class="as-campo"><label for="mp-rfc">R.F.C.</label><input id="mp-rfc" maxlength="13"/></div>
+          <div class="as-campo"><label for="mp-clas">Clasificación</label>
+            <select id="mp-clas" onchange="sugerirEnRI()"><option>FUNCIONARIO</option><option>CONFIANZA</option><option>BASE</option><option>HONORARIOS</option><option value="">OTRA</option></select></div>
+        </div>
+        <div class="as-grid-3">
+          <div class="as-campo"><label for="mp-nivel">Nivel</label><input id="mp-nivel"/></div>
+          <div class="as-campo as-span-2"><label for="mp-ads">Adscripción</label><input id="mp-ads" list="lista-ads"/><datalist id="lista-ads"></datalist></div>
+        </div>
+        <div class="as-grid-2">
+          <div class="as-campo"><label for="mp-cargo">Cargo</label><input id="mp-cargo"/></div>
+          <div class="as-campo"><label for="mp-horario">Horario</label><input id="mp-horario" placeholder="9:00-17:00"/></div>
+        </div>
+        <div class="as-switches">
+          <label class="as-switch"><input type="checkbox" id="mp-enri"/> <span>Va en el RI de la Oficialía Mayor</span></label>
+          <label class="as-switch"><input type="checkbox" id="mp-activo"/> <span>Activo (si no, es baja)</span></label>
+        </div>
+      </div>
+      <div class="as-modal-foot">
+        <button class="as-btn as-btn-sec" onclick="cerrarModal('m-per')">Cancelar</button>
+        <button class="as-btn as-btn-pri" onclick="guardarPersona()"><i class="ti ti-device-floppy"></i> Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: HISTORIAL DE UNA PERSONA ══ -->
+  <div class="as-overlay" id="m-his">
+    <div class="as-modal as-modal-ancho">
+      <div class="as-modal-head"><h2><i class="ti ti-history"></i> <span id="mh-titulo">Historial</span></h2><button class="as-x" onclick="cerrarModal('m-his')" title="Cerrar"><i class="ti ti-x"></i></button></div>
+      <div class="as-modal-body">
+        <div class="as-por-tipo" id="mh-totales"></div>
+        <table class="as-tabla as-tabla-compacta"><thead><tr><th>Tipo</th><th>Fechas</th><th>Días</th><th>Quincena</th></tr></thead><tbody id="mh-body"></tbody></table>
+        <div class="as-paginas" id="mh-paginas"></div>
+      </div>
+      <div class="as-modal-foot">
+        <button class="as-btn as-btn-pri" onclick="capturarPara()"><i class="ti ti-pencil-plus"></i> Capturar incidencia</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: CONFIRMAR ══ -->
+  <div class="as-overlay" id="m-conf">
+    <div class="as-modal as-modal-chico">
+      <div class="as-modal-body as-centro">
+        <div class="as-ico-alerta"><i class="ti ti-trash"></i></div>
+        <p class="as-conf-titulo" id="mc-titulo">¿Eliminar?</p>
+        <p class="as-conf-msg" id="mc-msg"></p>
+      </div>
+      <div class="as-modal-foot as-centro">
+        <button class="as-btn as-btn-sec" onclick="cerrarModal('m-conf')">Cancelar</button>
+        <button class="as-btn as-btn-peligro" id="mc-ok"><i class="ti ti-trash"></i> Eliminar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="as-toast" id="as-toast"></div>
+
+  <footer class="footer-institucional">
+    <div class="footer-banda-tricolor">
+      <div class="banda guinda"></div>
+      <div class="banda dorada"></div>
+      <div class="banda guinda-oscuro"></div>
+    </div>
+    <div class="footer-contenido">
+      <span>© 2026 Gobierno del Estado de Hidalgo — Secretaría de Bienestar e Inclusión Social</span>
+      <span>Sistema de Correspondencia.</span>
+    </div>
+  </footer>
+
+  <script src="js/asistencia.js?v=1"></script>
+</body>
+</html>

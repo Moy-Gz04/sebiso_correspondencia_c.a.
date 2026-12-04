@@ -16,6 +16,7 @@ import dotenv            from 'dotenv';
 import bcrypt             from 'bcryptjs';
 import jwt                from 'jsonwebtoken';
 import { randomUUID, randomBytes } from 'crypto';
+import { registrarAsistencia } from './asistencia.js';
 
 dotenv.config();
 
@@ -209,7 +210,7 @@ app.use('/api', limitadorApi);
    usuario.js, captura.js, no-oficio.js, minutario.js): así, después de
    Cerrar Sesión, la tecla Atrás no puede dejar visible una versión
    cacheada de una pantalla que ya no debería ser accesible. */
-const PAGINAS = ['login', 'historial', 'area', 'captura', 'captura-auto', 'captura-movil', 'usuario', 'no-oficio', 'circular', 'tarjeta-informativa', 'minutario', 'salas', 'turnos', 'rubrica'];
+const PAGINAS = ['login', 'historial', 'area', 'captura', 'captura-auto', 'captura-movil', 'usuario', 'no-oficio', 'circular', 'tarjeta-informativa', 'minutario', 'salas', 'turnos', 'rubrica', 'asistencia'];
 
 function sinCache(res) {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -4038,6 +4039,9 @@ app.delete('/api/salas/historial/:id', verifyToken, onlyGestionCompleta, async (
    Sin esto, una URL de API mal escrita o un endpoint que ya no existe
    caía en el 404 HTML por defecto de Express, y el frontend (que
    siempre espera JSON de /api/*) truena al intentar leerlo. */
+/* ══ CONTROL DE ASISTENCIA (RH) — ver asistencia.js ══ */
+registrarAsistencia(app, { sql, verifyToken, manejarError });
+
 app.use('/api', (req, res) => res.status(404).json({ mensaje: 'Ruta no encontrada.' }));
 
 /* ══ Manejador de errores global ══
