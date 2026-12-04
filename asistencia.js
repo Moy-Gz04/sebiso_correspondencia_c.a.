@@ -442,6 +442,7 @@ function generarPDF(quincena, seccion, renglones) {
         y += ALTO_FILA;
       });
 
+      doc.page.margins.bottom = 0; // el pie va fuera del margen: sin esto pdfkit abre una hoja en blanco
       doc.font('R').fontSize(7).fillColor('#666')
         .text(`Página ${p + 1} de ${paginas}`, x0, doc.page.height - 24, { width: anchoTabla, align: 'right', lineBreak: false });
     }
