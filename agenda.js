@@ -1,8 +1,7 @@
 /* ═══════════════════════════════════════════════════
    AGENDA (Coordinación Administrativa)
    Agenda compartida del área: reuniones, eventos, audiencias, entregas y
-   recordatorios que captura el personal de Coordinación, más los apartados
-   de Salas (de solo lectura aquí: se administran en /salas).
+   recordatorios que captura el personal de Coordinación (no se llena sola).
 
    · agenda_eventos  un renglón por evento (un solo día, con o sin hora)
 
@@ -14,14 +13,6 @@ export const CATEGORIAS_AGENDA = ['reunion', 'evento', 'audiencia', 'entrega', '
 const recortar = (t, n) => (t == null ? null : String(t).trim().slice(0, n) || null);
 const esFecha = (f) => /^\d{4}-\d{2}-\d{2}$/.test(String(f || ''));
 const esHora = (h) => /^\d{2}:\d{2}$/.test(String(h || ''));
-
-/* La descripción de un apartado de sala continúa «Lo anterior, con la finalidad de …»
-   (empieza en minúscula): como título va con mayúscula inicial y recortada. */
-function tituloSala(desc) {
-  const t = String(desc || '').split(/\r?\n/)[0].trim() || 'Apartado de sala';
-  const corto = t.length > 120 ? t.slice(0, 120).replace(/\s+\S*$/, '') + '…' : t;
-  return corto.charAt(0).toUpperCase() + corto.slice(1);
-}
 
 export function registrarAgenda(app, { sql, verifyToken, onlyGestionCompleta, manejarError }) {
   const LISTA = sql`
@@ -61,37 +52,21 @@ export function registrarAgenda(app, { sql, verifyToken, onlyGestionCompleta, ma
   });
 
   /* ══ GET /api/agenda?desde=YYYY-MM-DD&hasta=YYYY-MM-DD
-     Eventos propios + apartados de salas en el rango (por omisión: de hoy a 90 días). ══ */
+     Solo los eventos capturados en la agenda, en el rango (por omisión: de hoy a 90 días). ══ */
   app.get('/api/agenda', verifyToken, onlyGestionCompleta, async (req, res) => {
     try {
       await LISTA;
       const desde = esFecha(req.query.desde) ? req.query.desde : null;
       const hasta = esFecha(req.query.hasta) ? req.query.hasta : null;
-      const [propios, salas] = await Promise.all([
-        sql`
+      const propios = await sql`
           SELECT id, titulo, to_char(fecha, 'YYYY-MM-DD') AS fecha,
                  to_char(hora_inicio, 'HH24:MI') AS hora_inicio, to_char(hora_fin, 'HH24:MI') AS hora_fin,
                  lugar, categoria, descripcion, creado_por
           FROM agenda_eventos
           WHERE fecha >= COALESCE(${desde}::date, CURRENT_DATE)
             AND fecha <= COALESCE(${hasta}::date, CURRENT_DATE + 90)
-          ORDER BY fecha, hora_inicio NULLS FIRST, id`,
-        sql`
-          SELECT a.id, s.nombre AS sala, to_char(a.fecha, 'YYYY-MM-DD') AS fecha,
-                 to_char(a.hora_inicio, 'HH24:MI') AS hora_inicio, to_char(a.hora_fin, 'HH24:MI') AS hora_fin,
-                 a.personas, a.descripcion, a.no_oficio, a.creado_por
-          FROM salas_apartados a JOIN salas s ON s.id = a.sala_id
-          WHERE a.fecha >= COALESCE(${desde}::date, CURRENT_DATE)
-            AND a.fecha <= COALESCE(${hasta}::date, CURRENT_DATE + 90)
-          ORDER BY a.fecha, a.hora_inicio`.catch(() => []),
-      ]);
-      const deSalas = salas.map(a => ({
-        id: a.id, origen: 'sala', categoria: 'sala',
-        titulo: tituloSala(a.descripcion),
-        fecha: a.fecha, hora_inicio: a.hora_inicio, hora_fin: a.hora_fin,
-        lugar: a.sala, descripcion: a.descripcion, personas: a.personas, no_oficio: a.no_oficio, creado_por: a.creado_por,
-      }));
-      res.json({ eventos: [...propios.map(COLUMNAS), ...deSalas] });
+          ORDER BY fecha, hora_inicio NULLS FIRST, id`;
+      res.json({ eventos: propios.map(COLUMNAS) });
     } catch (err) {
       manejarError(res, err, 'No se pudo cargar la agenda.');
     }

@@ -4,7 +4,6 @@
    · Lista de los próximos días, agrupada por día y filtrable por tipo.
    · Calendario del mes: puntos por día con eventos; al tocar un día se
      muestran solo los de ese día.
-   · Los apartados de Salas aparecen como eventos de solo lectura.
    Exclusivo de Coordinación Administrativa (y admin).
    ═══════════════════════════════════════════════════ */
 const API = window.location.origin + '/api';
