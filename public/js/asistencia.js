@@ -124,7 +124,9 @@ function siguienteQuincena(q) {
   return m === 12 ? `${a + 1}-01-1` : `${a}-${String(m + 1).padStart(2, '0')}-1`;
 }
 function llenarSelects() {
-  const tipos = CAT.tipos.map(t => `<option value="${esc(t.tipo)}">${esc(t.tipo)}</option>`).join('');
+  const op = t => `<option value="${esc(t.tipo)}">${esc(t.tipo)}</option>`;
+  const tipos = `<optgroup label="Incidencias · van en el RI">${CAT.tipos.filter(t => t.seccion === 'ri').map(op).join('')}</optgroup>`
+              + `<optgroup label="Licencias · reporte aparte">${CAT.tipos.filter(t => t.seccion === 'lic').map(op).join('')}</optgroup>`;
   $('c-tipo').innerHTML = tipos;
   $('c-tipo').value = 'OFICIOS DE COMISIÓN';
   $('mi-tipo').innerHTML = tipos;
@@ -132,6 +134,7 @@ function llenarSelects() {
   const qs = listaQuincenas().map(q => `<option value="${q}">${etiquetaQuincena(q, true)}${q === CAT.quincenaActual ? ' (actual)' : ''}</option>`).join('');
   ['c-quin', 'mi-quin', 'i-quin', 'r-quin'].forEach(id => $(id).innerHTML = qs);
   $('lista-ads').innerHTML = CAT.adscripciones.map(a => `<option value="${esc(a)}">`).join('');
+  window.asMejorarSelects?.();
 }
 
 /* ── Secciones ── */
@@ -206,7 +209,7 @@ function pintarSugerencias() {
     <button type="button" class="as-sug ${i === SUG_I ? 'activa' : ''}" onmousedown="event.preventDefault()" onclick="elegirPersona(${p.id})">
       <span class="as-sug-txt"><span class="as-sug-nombre">${esc(nombreCompleto(p))}</span>
       <span class="as-sug-meta">${esc(numSinCeros(p.num_empleado) || 's/n')} · ${esc(p.rfc || 'sin RFC')} · ${esc(p.adscripcion || '')}</span></span>
-      ${p.en_ri ? '' : '<span class="as-tag as-tag-hon">No va en RI</span>'}
+      ${etiquetaClas(p)}
     </button>`).join('');
   box.classList.add('visible');
 }
@@ -272,20 +275,29 @@ async function cargarIncidencias() {
     pintarIncidencias(1);
   } catch (e) { toast(e.message, true); }
 }
+const esHonorarios = p => /HONORARIOS/i.test(p.clasificacion || '');
+/* Honorarios se identifica a simple vista; «No va en RI» solo si alguien
+   que no es de honorarios también está fuera del RI. */
+function etiquetaClas(p, sinHonorarios) {
+  if (esHonorarios(p)) return sinHonorarios ? '' : '<span class="as-tag as-tag-hon" title="Honorarios: no va en el RI de la Oficialía Mayor"><i class="ti ti-briefcase"></i> Honorarios</span>';
+  return p.en_ri ? '' : '<span class="as-tag as-tag-fuera" title="Marcado para no ir en el RI">No va en RI</span>';
+}
 function incidenciasFiltradas() {
-  const tipo = $('i-tipo').value, txt = sinAcentos($('i-buscar').value).trim();
+  const tipo = $('i-tipo').value, txt = sinAcentos($('i-buscar').value).trim(), clas = $('i-clas').value;
   return INCIDENCIAS.filter(i => (!tipo || i.tipo === tipo) &&
+    (!clas || (clas === 'hon' ? esHonorarios(i) : !esHonorarios(i))) &&
     (!txt || txt.split(/\s+/).every(w => sinAcentos(`${nombreCompleto(i)} ${i.rfc} ${i.num_empleado}`).includes(w))));
 }
 function pintarIncidencias(pag) {
   if (pag) PAG.i = pag;
   const lista = incidenciasFiltradas();
-  $('i-total').textContent = `${lista.length} registro${lista.length === 1 ? '' : 's'}`;
+  const nHon = lista.filter(esHonorarios).length;
+  $('i-total').textContent = `${lista.length} registro${lista.length === 1 ? '' : 's'}${nHon && nHon < lista.length ? ` · ${nHon} de honorarios` : ''}`;
   const pagina = lista.slice((PAG.i - 1) * POR_PAG, PAG.i * POR_PAG);
   $('i-body').innerHTML = pagina.length ? pagina.map(i => `
     <tr>
       <td class="as-num">${esc(numSinCeros(i.num_empleado) || '—')}</td>
-      <td>${esc(nombreCompleto(i))}${i.en_ri ? '' : ' <span class="as-tag as-tag-hon">No va en RI</span>'}<span class="as-sub">${esc(i.observaciones || '')}</span></td>
+      <td>${esc(nombreCompleto(i))} ${etiquetaClas(i)}<span class="as-sub">${esc(i.observaciones || '')}</span></td>
       <td>${esc(IMPRESO[i.tipo] || i.tipo)}${IMPRESO[i.tipo] && IMPRESO[i.tipo] !== i.tipo ? `<span class="as-sub">${esc(i.tipo)}</span>` : ''}</td>
       <td>${esc(fechasTexto(i.fecha_inicio, i.fecha_fin))}</td>
       <td class="as-num">${i.dias}</td>
@@ -356,7 +368,7 @@ function pintarPersonal(pag) {
       <td class="as-num">${esc(numSinCeros(p.num_empleado) || '—')}</td>
       <td>${esc(nombreCompleto(p))}${p.activo ? '' : ' <span class="as-tag as-tag-baja">Baja</span>'}<span class="as-sub">${esc(p.cargo || '')}</span></td>
       <td class="as-num">${esc(p.rfc || '—')}</td>
-      <td>${esc(p.clasificacion || '—')}${p.en_ri ? '' : ' <span class="as-tag as-tag-hon">No va en RI</span>'}</td>
+      <td>${esHonorarios(p) ? '<span class="as-tag as-tag-hon"><i class="ti ti-briefcase"></i> Honorarios</span>' : esc(p.clasificacion || '—')} ${etiquetaClas(p, true)}</td>
       <td><span class="as-sub" style="color:var(--txt)">${esc(p.adscripcion || '—')}</span></td>
       <td class="as-acc">
         <button class="as-btn-mini" title="Historial del año" onclick="abrirHistorial(${p.id})"><i class="ti ti-history"></i></button>

@@ -225,3 +225,92 @@
   .as-buscar-mini { flex: 1; }
   .as-tabla th:nth-child(5), .as-tabla td:nth-child(5) { display: none; }
 }
+
+/* ═══ Desplegables con diseño (js/as-select.js) ═══ */
+.as-dd-nativo { position: absolute !important; opacity: 0 !important; pointer-events: none !important; width: 1px !important; height: 1px !important; }
+.as-dd-btn {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left; cursor: pointer;
+  font: 600 13.5px 'Montserrat', sans-serif; color: var(--txt);
+  border: 1px solid #d8ccd0; border-radius: 10px; padding: 9px 12px; background: #fdfaf9;
+  transition: border-color .15s, box-shadow .15s, background .15s;
+}
+.as-dd-btn:hover { border-color: var(--dorado); background: #fff; }
+.as-dd-btn:focus-visible, .as-dd-btn.abierto { outline: none; border-color: var(--guinda); box-shadow: 0 0 0 3px rgba(95,33,50,.10); background: #fff; }
+.as-dd-btn:disabled { opacity: .6; cursor: not-allowed; }
+.as-dd-txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-dd-ico { color: var(--guinda); font-size: 16px; }
+.as-dd-flecha { color: var(--guinda); font-size: 15px; transition: transform .2s cubic-bezier(.22,1,.36,1); }
+.as-dd-btn.abierto .as-dd-flecha { transform: rotate(180deg); }
+.as-dd-compacto { width: auto; max-width: 300px; padding: 8px 11px; font-size: 13px; }
+.as-barra .as-dd-btn { width: auto; }
+
+.as-dd-panel {
+  position: fixed; z-index: 12000; background: #fff; border: 1px solid var(--borde); border-radius: 14px;
+  box-shadow: 0 18px 44px rgba(61,20,32,.20), 0 2px 6px rgba(61,20,32,.08);
+  padding: 6px; font-family: 'Montserrat', sans-serif;
+  opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: top left;
+  transition: opacity .14s ease-out, transform .16s cubic-bezier(.22,1,.36,1);
+}
+.as-dd-panel.arriba { transform-origin: bottom left; transform: translateY(4px) scale(.98); }
+.as-dd-panel.visible { opacity: 1; transform: none; }
+.as-dd-columnas { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; width: 640px; }
+.as-dd-titulo {
+  font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .7px; color: var(--dorado-oscuro);
+  padding: 8px 10px 6px; border-bottom: 1px solid #f1e8e2; margin-bottom: 4px;
+}
+.as-dd-ops { display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); gap: 2px 6px; }
+.as-dd-op {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left;
+  border: none; background: transparent; border-radius: 8px; padding: 8px 10px; cursor: pointer;
+  font: 600 12.5px 'Montserrat', sans-serif; color: var(--txt); transition: background .12s, color .12s;
+}
+.as-dd-op span { min-width: 0; }
+.as-dd-op i { color: var(--guinda); font-size: 15px; flex-shrink: 0; }
+.as-dd-op:hover, .as-dd-op:focus-visible { background: var(--guinda-claro); color: var(--guinda); outline: none; }
+.as-dd-op.on { background: linear-gradient(135deg, var(--guinda) 0%, var(--guinda-oscuro) 100%); color: #f8eed4; }
+.as-dd-op.on i { color: #f8eed4; }
+.as-dd-op:disabled { opacity: .4; cursor: default; }
+
+/* Selector de quincena */
+.as-dd-quin { width: 340px; padding: 10px; }
+.as-dq-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 10px; }
+.as-dq-anio { font-size: 16px; font-weight: 800; color: var(--guinda-oscuro); font-variant-numeric: tabular-nums; }
+.as-dq-nav {
+  width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--borde); background: #fff; color: var(--guinda);
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 16px;
+}
+.as-dq-nav:hover:not(:disabled) { background: var(--guinda-claro); border-color: var(--guinda); }
+.as-dq-nav:disabled { opacity: .35; cursor: default; }
+.as-dq-meses { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.as-dq-mes {
+  border: 1px solid #f1e8e2; border-radius: 10px; padding: 6px 6px 7px; background: var(--fondo-par);
+  display: flex; flex-direction: column; gap: 5px; align-items: stretch;
+}
+.as-dq-mes.activo { border-color: var(--dorado); background: var(--dorado-claro); }
+.as-dq-mes > span { font-size: 11px; font-weight: 800; color: var(--txt2); text-transform: uppercase; letter-spacing: .5px; text-align: center; }
+.as-dq-mes > div { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.as-dq-q {
+  position: relative; border: 1px solid var(--borde); background: #fff; border-radius: 7px; padding: 5px 0;
+  font: 700 11.5px 'Montserrat', sans-serif; color: var(--txt); cursor: pointer; transition: background .12s, border-color .12s;
+}
+.as-dq-q:hover:not(:disabled), .as-dq-q:focus-visible { border-color: var(--guinda); color: var(--guinda); background: var(--guinda-claro); outline: none; }
+.as-dq-q.on { background: linear-gradient(135deg, var(--guinda) 0%, var(--guinda-oscuro) 100%); border-color: var(--guinda); color: #f8eed4; }
+.as-dq-q.hoy::after { content: ''; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--dorado); }
+.as-dq-q:disabled { opacity: .3; cursor: default; }
+.as-dq-hoy {
+  margin-top: 10px; width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 1.5px solid var(--dorado); background: var(--dorado-claro); color: var(--guinda); border-radius: 999px;
+  padding: 7px 12px; font: 700 12px 'Montserrat', sans-serif; cursor: pointer;
+}
+.as-dq-hoy:hover { background: var(--dorado); color: #fff; }
+
+@media (max-width: 700px) {
+  .as-dd-columnas { grid-template-columns: 1fr; width: auto; }
+  .as-dd-quin { width: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .as-dd-panel, .as-dd-flecha { transition: none; } }
+
+/* Honorarios: identificable a simple vista */
+.as-tag-hon { background: #FFF1D6; color: #8a5a00; border: 1px solid #F0D49A; display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.as-tag-hon i { font-size: 12px; }
+.as-tag-fuera { background: #eef0f3; color: #556; border: 1px solid #dde0e6; vertical-align: middle; }

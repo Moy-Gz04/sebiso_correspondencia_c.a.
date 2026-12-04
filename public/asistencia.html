@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Control de Asistencia — Correspondencia C.A. SEBISO</title>
   <link rel="stylesheet" href="css/styles.css?v=20"/>
-  <link rel="stylesheet" href="css/asistencia.css?v=2"/>
+  <link rel="stylesheet" href="css/asistencia.css?v=3"/>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css"/>
 </head>
@@ -87,7 +87,7 @@
           <div class="as-grid-3">
             <div class="as-campo">
               <label for="c-quin">Se reporta en</label>
-              <select id="c-quin"></select>
+              <select data-as="quincena" id="c-quin"></select>
               <span class="as-ayuda" id="c-quin-ayuda"></span>
             </div>
             <div class="as-campo">
@@ -121,8 +121,9 @@
       <!-- ══ INCIDENCIAS ══ -->
       <section class="as-panel" id="tab-incidencias" hidden>
         <div class="as-barra">
-          <select id="i-quin" onchange="cargarIncidencias()" class="as-select"></select>
+          <select data-as="quincena" id="i-quin" onchange="cargarIncidencias()" class="as-select"></select>
           <select id="i-tipo" onchange="pintarIncidencias(1)" class="as-select"><option value="">Todos los tipos</option></select>
+          <select id="i-clas" onchange="pintarIncidencias(1)" class="as-select"><option value="">Todo el personal</option><option value="hon">Solo honorarios</option><option value="nohon">Sin honorarios</option></select>
           <div class="as-buscar-mini"><i class="ti ti-search"></i><input id="i-buscar" type="text" placeholder="Buscar persona" oninput="pintarIncidencias(1)"/></div>
           <span class="as-total" id="i-total"></span>
         </div>
@@ -162,7 +163,7 @@
           <div class="as-ri-top">
             <div class="as-campo as-ri-quin">
               <label for="r-quin">Quincena</label>
-              <select id="r-quin" onchange="cargarResumenRI()"></select>
+              <select data-as="quincena" id="r-quin" onchange="cargarResumenRI()"></select>
             </div>
             <div class="as-ri-estado" id="r-estado"></div>
           </div>
@@ -194,7 +195,7 @@
           <div class="as-campo"><label for="mi-ini">Inicio</label><input type="date" id="mi-ini"/></div>
           <div class="as-campo"><label for="mi-fin">Término</label><input type="date" id="mi-fin"/></div>
         </div>
-        <div class="as-campo"><label for="mi-quin">Se reporta en</label><select id="mi-quin"></select></div>
+        <div class="as-campo"><label for="mi-quin">Se reporta en</label><select data-as="quincena" id="mi-quin"></select></div>
         <div class="as-campo"><label for="mi-obs">Observaciones</label><input type="text" id="mi-obs" maxlength="400"/></div>
       </div>
       <div class="as-modal-foot">
@@ -284,6 +285,7 @@
     </div>
   </footer>
 
-  <script src="js/asistencia.js?v=1"></script>
+  <script src="js/as-select.js?v=1"></script>
+  <script src="js/asistencia.js?v=3"></script>
 </body>
 </html>
