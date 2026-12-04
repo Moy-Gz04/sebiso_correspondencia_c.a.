@@ -2006,3 +2006,11 @@ body.minutario-area .tabla-simple tbody td:nth-child(10) { display: none; }
   pointer-events: none; z-index: 2;
 }
 .barra-menu > .menu-container { position: relative; z-index: 3; }
+
+/* Menú en una sola fila entre 1401 y 1750 px: con todas las pastillas
+   (incluida Agenda) se compacta el espaciado para que ninguna quede oculta. */
+@media (min-width: 1401px) and (max-width: 1750px) {
+  .menu-container { gap: 14px; }
+  .menu-label { padding-right: 14px; }
+  .menu-item { padding: 8px 9px; letter-spacing: .02em; }
+}
