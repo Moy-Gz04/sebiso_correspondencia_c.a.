@@ -164,6 +164,7 @@
 
 .ag-form { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px 12px; }
 .ag-campo { display: flex; flex-direction: column; gap: 5px; min-width: 0; grid-column: span 6; }
+.ag-campo[hidden] { display: none; }
 .ag-campo.c2 { grid-column: span 2; } .ag-campo.c3 { grid-column: span 3; }
 .ag-campo > span { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #7C5D31; }
 .ag-campo input, .ag-campo textarea {
