@@ -275,7 +275,7 @@ function filaRegistro(r) {
       </td>
       ${MODO_AREA ? `
       <td>${formatearFecha(r.fecha_firma) || '<span class="td-vacio">—</span>'}</td>
-      <td class="td-nota td-nota-lectura">${r.nota ? escaparAtributo(r.nota) : '<span class="td-vacio">—</span>'}</td>` : `
+      <td class="td-nota td-nota-lectura">${pdfFirmado(r) || (r.nota ? escaparAtributo(r.nota) : '<span class="td-vacio">—</span>')}</td>` : `
       <td class="td-sello">
         <span class="sello-campo${!r.fecha_firma ? ' sello-pendiente' : ''}">
           <input type="date" class="input-sello${r.fecha_firma ? ' sello-lleno' : ''}" value="${valorFechaInput(r.fecha_firma)}"
@@ -284,10 +284,10 @@ function filaRegistro(r) {
           <i></i><i></i><i></i><i></i>
         </span>
       </td>
-      <td class="td-nota">
+      <td class="td-nota">${pdfFirmado(r) || `
         <textarea class="input-nota" maxlength="500" placeholder="Agregar nota…" rows="1"
                   onchange="guardarSello(${r.id}, 'nota', this)"
-                  oninput="autoCrecerNota(this)">${escaparAtributo(r.nota)}</textarea>
+                  oninput="autoCrecerNota(this)">${escaparAtributo(r.nota)}</textarea>`}
       </td>`}
     </tr>`;
 }
@@ -344,6 +344,28 @@ function autoCrecerNota(el) {
    marca (o desmarca) la clase .sello-lleno para que el separador "/"
    se pinte de verde en cuanto ya quedó capturada una fecha — ver
    no-oficio.css. */
+/* PDF firmado (registrado desde Mi App → Firma): ocupa el lugar de la Nota */
+function pdfFirmado(r) {
+  const ruta = r.ruta_firma || '';
+  if (!ruta || /^error:/.test(ruta)) return '';
+  if (/^pendiente:/.test(ruta)) return '<span class="firma-subiendo"><i class="ti ti-loader-2"></i> Subiendo PDF…</span>';
+  return `<button type="button" class="btn-firma-pdf" onclick="verPdfFirmado(${r.id}, '${escaparAtributo(r.no_oficio)}')" title="Ver el oficio firmado"><i class="ti ti-file-type-pdf"></i> Ver PDF firmado</button>`;
+}
+
+function verPdfFirmado(id, numero) {
+  abrirVisorDocumento({
+    titulo: 'Oficio firmado',
+    etiqueta: numero ? `No. de Oficio ${numero}` : '',
+    obtenerUrl: async () => {
+      const resp = await fetch(`/api/no-oficio/${id}/firma-token`, { headers: { 'Authorization': `Bearer ${TOKEN}` } });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.mensaje || 'No se pudo abrir el PDF.');
+      return data.url;
+    },
+  });
+}
+window.verPdfFirmado = verPdfFirmado;
+
 async function guardarSello(id, campo, input) {
   input.classList.add('guardando');
   try {

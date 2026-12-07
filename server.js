@@ -399,6 +399,13 @@ async function procesarSubidaDoc({ id, slot, file, marca, carpeta = null, ronda 
     else if (filasR.length) console.error(`❌  Documento de la rúbrica ${id} no se pudo subir a Drive (marcado como error).`);
     return;
   }
+  // PDF firmado (Mi App → Firma): vive en no_oficio.ruta_firma y se ve desde el Minutario.
+  if (slot === 'firma') {
+    const filasF = await sql`UPDATE no_oficio SET ruta_firma = ${valor} WHERE id = ${id} AND ruta_firma = ${marca} RETURNING id`;
+    if (filasF.length && url) console.log(`📎  PDF firmado del No. de Oficio ${id} listo en Drive.`);
+    else if (filasF.length) console.error(`❌  PDF firmado del No. de Oficio ${id} no se pudo subir a Drive (marcado como error).`);
+    return;
+  }
   // Solo si la columna sigue con NUESTRO marcador: si mientras tanto alguien subió otro
   // documento a mano (p. ej. el área), ese es el que manda y esta subida se descarta.
   let filas;
@@ -2025,6 +2032,173 @@ app.get('/api/rubricas-doc/:token', async (req, res) => {
         return res.send(Buffer.from(doc.contenidoBase64, 'base64'));
       } catch (errDrive) {
         console.warn(`⚠️  No se pudo entregar la rúbrica desde Drive (${errDrive.message}); se redirige al enlace.`);
+      }
+    }
+    return res.redirect(302, ruta);
+  } catch (err) {
+    manejarError(res, err, 'No se pudo abrir el documento.');
+  }
+});
+
+/* ══ MI APP · ANÁLISIS DE DOCUMENTOS Y FIRMA ══
+   Mi App (app personal, en Netlify) usa estas rutas con la misma sesión de
+   Correspondencia. Rúbrica y Firma suben un documento y la IA devuelve un
+   resumen, los errores de ortografía y el folio que trae impreso. En Firma,
+   si el documento está bien, se busca su No. de Oficio, se guarda la Fecha de
+   Firma y el PDF (columna ruta_firma) para verlo desde el Minutario. */
+const ESQUEMA_FIRMA_LISTO = sql`ALTER TABLE no_oficio ADD COLUMN IF NOT EXISTS ruta_firma TEXT`
+  .catch(err => console.error('⚠️  No se pudo asegurar la columna ruta_firma:', err.message));
+
+const PROMPT_ANALISIS = `Eres un corrector y asistente de una oficina de gobierno en México. Te doy un documento oficial (oficio, circular, tarjeta informativa u otro). Léelo completo y devuelve SOLO este JSON:
+
+{
+  "resumen": "de qué trata el documento en 3 a 5 líneas, en tus palabras: quién lo envía, a quién, qué pide o informa y para cuándo si hay fecha límite",
+  "tipo": "oficio | circular | tarjeta informativa | otro",
+  "folio": "el número/folio completo tal como viene impreso (ej. 'SEBISO/CA/DRF/167/2026'), o cadena vacía",
+  "consecutivo": "solo los dígitos del número consecutivo del folio (en 'SEBISO/CA/DRF/167/2026' es '167'), o cadena vacía",
+  "fecha": "fecha del documento en formato YYYY-MM-DD, o cadena vacía",
+  "destinatario": "nombre y cargo de a quién va dirigido, o cadena vacía",
+  "errores": [
+    { "original": "palabra o frase tal como está escrita", "correccion": "cómo debe escribirse", "contexto": "la frase corta donde aparece" }
+  ]
+}
+
+Reglas:
+- En "errores" anota SOLO errores reales de ortografía, acentos, mayúsculas indebidas, palabras repetidas o de concordancia evidentes. No marques nombres propios, siglas, cargos ni estilo. Si no hay errores, deja la lista vacía [].
+- Nunca inventes datos: si algo no aparece, cadena vacía.
+- Devuelve ÚNICAMENTE el objeto JSON.`;
+
+async function analizarDocumentoConIA(base64, mimeType) {
+  const MODELOS = ['gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-3-flash-preview'];
+  const CUENTAS = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_3, process.env.GEMINI_API_KEY_5].filter(Boolean);
+  if (!CUENTAS.length) throw new Error('El servidor no tiene configurada la IA.');
+  for (const key of CUENTAS) {
+    for (const modelo of MODELOS) {
+      const controller = new AbortController();
+      const limite = setTimeout(() => controller.abort(), 60000);
+      try {
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${key}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: PROMPT_ANALISIS }, { inline_data: { mime_type: mimeType, data: base64 } }] }],
+            generationConfig: { maxOutputTokens: 8192, responseMimeType: 'application/json' },
+          }),
+        });
+        const data = await resp.json();
+        const texto = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
+        if (!texto) { console.warn(`⚠️  Análisis (${modelo}) sin texto (HTTP ${resp.status}).`); continue; }
+        const p = JSON.parse(texto);
+        const s = (v) => (typeof v === 'string' ? v.trim() : '');
+        return {
+          resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha), destinatario: s(p.destinatario),
+          consecutivo: s(String(p.consecutivo ?? '')).replace(/\D/g, ''),
+          errores: (Array.isArray(p.errores) ? p.errores : [])
+            .map(e => ({ original: s(e?.original), correccion: s(e?.correccion), contexto: s(e?.contexto) }))
+            .filter(e => e.original && e.correccion && e.original !== e.correccion).slice(0, 60),
+        };
+      } catch (err) {
+        console.warn(`⚠️  Análisis (${modelo}) falló: ${err.name === 'AbortError' ? 'tardó demasiado' : err.message}`);
+      } finally {
+        clearTimeout(limite);
+      }
+    }
+  }
+  throw new Error('La IA no pudo analizar el documento. Intenta de nuevo en un momento.');
+}
+
+/* Candidatos de No. de Oficio: por folio impreso o por número consecutivo */
+async function buscarNoOficioParaFirma({ folio = '', consecutivo = '' }) {
+  await ESQUEMA_FIRMA_LISTO;
+  const f = String(folio).trim().slice(0, 400);
+  const n = String(consecutivo).replace(/\D/g, '').slice(0, 10);
+  if (!f && !n) return [];
+  const patronFolio = f ? `%${f.replace(/\s+/g, '').replace(/[\\%_]/g, m => '\\' + m)}%` : null;
+  const filas = await sql`
+    SELECT id, no_oficio, folio, fecha, a_quien_se_dirige, asunto, area_solicitante, fecha_firma, ruta_firma
+    FROM no_oficio
+    WHERE (${patronFolio}::text IS NOT NULL AND replace(coalesce(folio, ''), ' ', '') ILIKE ${patronFolio})
+       OR (${n || null}::text IS NOT NULL AND
+           CAST(NULLIF(regexp_replace(no_oficio, '[^0-9].*$', ''), '') AS INTEGER) = ${n ? Number(n) : null}::int)
+    ORDER BY fecha DESC NULLS LAST, id DESC
+    LIMIT 6`;
+  return filas.map(({ ruta_firma, ...r }) => ({ ...r, firma_pdf: !!ruta_firma && !RE_ERROR.test(ruta_firma) }));
+}
+
+app.post('/api/mi-app/analizar', verifyToken, onlyGestionCompleta, upload.single('documento'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ mensaje: 'No se recibió ningún documento.' });
+    if (req.file.size > 18 * 1024 * 1024) return res.status(400).json({ mensaje: 'El documento pesa más de 18 MB; la IA no puede leerlo.' });
+    const analisis = await analizarDocumentoConIA(req.file.buffer.toString('base64'), req.file.mimetype || 'application/pdf');
+    const candidatos = await buscarNoOficioParaFirma(analisis);
+    res.json({ analisis, candidatos });
+  } catch (err) {
+    if (/IA/.test(err.message)) return res.status(502).json({ mensaje: err.message });
+    manejarError(res, err, 'No se pudo analizar el documento.');
+  }
+});
+
+app.get('/api/mi-app/no-oficio', verifyToken, onlyGestionCompleta, async (req, res) => {
+  try { res.json({ candidatos: await buscarNoOficioParaFirma({ folio: req.query.folio, consecutivo: req.query.numero }) }); }
+  catch (err) { manejarError(res, err, 'No se pudo buscar el No. de Oficio.'); }
+});
+
+/* Registra la firma: Fecha de Firma + PDF (subida a Drive en segundo plano) */
+app.post('/api/mi-app/firma', verifyToken, onlyGestionCompleta, upload.single('documento'), async (req, res) => {
+  try {
+    await ESQUEMA_FIRMA_LISTO;
+    const { id, fecha_firma } = req.body;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha_firma || '')) return res.status(400).json({ mensaje: 'Falta la fecha de firma.' });
+    if (!req.file) return res.status(400).json({ mensaje: 'Falta el PDF.' });
+    const marca = marcaPendiente();
+    const [r] = await sql`UPDATE no_oficio SET fecha_firma = ${fecha_firma}, ruta_firma = ${marca}, updated_at = NOW()
+      WHERE id = ${id} RETURNING id, no_oficio, area_solicitante`;
+    if (!r) return res.status(404).json({ mensaje: 'Ese No. de Oficio ya no existe.' });
+    console.log(`✍️  Firma registrada por ${req.user.username}: No. de Oficio ${r.no_oficio} (${fecha_firma})`);
+    res.json({ ok: true, no_oficio: r.no_oficio });
+    encolarSubidaDoc({ id: r.id, slot: 'firma', file: req.file, marca, carpeta: AREA_CON_GESTION_COMPLETA });
+  } catch (err) {
+    manejarError(res, err, 'No se pudo registrar la firma.');
+  }
+});
+
+/* Enlace de un solo uso (3 min) para ver el PDF firmado desde el Minutario */
+app.get('/api/no-oficio/:id/firma-token', verifyToken, gestionOMinutarioArea, async (req, res) => {
+  try {
+    await ESQUEMA_FIRMA_LISTO;
+    const [r] = await sql`SELECT id, ruta_firma, area_solicitante FROM no_oficio WHERE id = ${req.params.id}`;
+    if (!r) return res.status(404).json({ mensaje: 'No encontrado.' });
+    if (req.areaPatron && !coincideAreaMinutario(r.area_solicitante, req.areaPatron)) return res.status(403).json({ mensaje: 'Sin acceso.' });
+    const p = RE_PENDIENTE.exec(r.ruta_firma || '');
+    if (p && Date.now() - Number(p[1]) < PENDIENTE_VIGENCIA_MS) return res.status(409).json({ mensaje: 'El PDF todavía se está subiendo. Vuelve a intentarlo en unos segundos.' });
+    if (!r.ruta_firma || p || RE_ERROR.test(r.ruta_firma)) return res.status(409).json({ mensaje: 'Este oficio no tiene PDF firmado disponible.' });
+    const token = jwt.sign({ propósito: 'firma', id: r.id }, process.env.JWT_SECRET, { expiresIn: '3m' });
+    res.json({ url: `/api/firma-doc/${token}` });
+  } catch (err) {
+    manejarError(res, err, 'No se pudo generar el enlace del PDF.');
+  }
+});
+
+app.get('/api/firma-doc/:token', async (req, res) => {
+  try {
+    let payload;
+    try { payload = jwt.verify(req.params.token, process.env.JWT_SECRET); }
+    catch { return res.status(401).send('Enlace inválido o expirado.'); }
+    if (payload?.propósito !== 'firma') return res.status(401).send('Enlace inválido.');
+    const [r] = await sql`SELECT ruta_firma FROM no_oficio WHERE id = ${payload.id}`;
+    const ruta = r?.ruta_firma;
+    if (!ruta || RE_PENDIENTE.test(ruta) || RE_ERROR.test(ruta)) return res.status(404).send('Documento no disponible.');
+    const fileId = idArchivoDrive(ruta);
+    if (fileId && await enviarDesdeDrive(res, fileId)) return;
+    if (fileId) {
+      try {
+        const doc = await llamarAppsScript({ action: 'obtenerDocumento', fileId }, { intentos: 2, timeoutMs: 45000 });
+        const nombre = String(doc.nombre || 'oficio-firmado.pdf').replace(/["\r\n]/g, '');
+        res.set('Content-Type', doc.mimeType || 'application/pdf');
+        res.set('Content-Disposition', `inline; filename="${nombre.replace(/[^\x20-\x7E]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(nombre)}`);
+        res.set('Cache-Control', 'private, no-store');
+        return res.send(Buffer.from(doc.contenidoBase64, 'base64'));
+      } catch (errDrive) {
+        console.warn(`⚠️  No se pudo entregar el PDF firmado desde Drive (${errDrive.message}); se redirige al enlace.`);
       }
     }
     return res.redirect(302, ruta);
