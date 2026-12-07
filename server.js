@@ -2058,6 +2058,7 @@ const PROMPT_ANALISIS = `Eres un corrector y asistente de una oficina de gobiern
   "consecutivo": "solo los dígitos del número consecutivo del folio (en 'SEBISO/CA/DRF/167/2026' es '167'), o cadena vacía",
   "fecha": "fecha del documento en formato YYYY-MM-DD, o cadena vacía",
   "destinatario": "nombre y cargo de a quién va dirigido, o cadena vacía",
+  "asunto": "el asunto en una frase corta de 4 a 10 palabras, como se anotaría en un libro de registro (ej. 'Solicito copia de resguardos para comodato DIF')",
   "errores": [
     { "original": "palabra o frase tal como está escrita", "correccion": "cómo debe escribirse", "contexto": "la frase corta donde aparece" }
   ]
@@ -2090,7 +2091,7 @@ async function analizarDocumentoConIA(base64, mimeType) {
         const p = JSON.parse(texto);
         const s = (v) => (typeof v === 'string' ? v.trim() : '');
         return {
-          resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha), destinatario: s(p.destinatario),
+          resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha), destinatario: s(p.destinatario), asunto: s(p.asunto),
           consecutivo: s(String(p.consecutivo ?? '')).replace(/\D/g, ''),
           errores: (Array.isArray(p.errores) ? p.errores : [])
             .map(e => ({ original: s(e?.original), correccion: s(e?.correccion), contexto: s(e?.contexto) }))
@@ -2106,22 +2107,80 @@ async function analizarDocumentoConIA(base64, mimeType) {
   throw new Error('La IA no pudo analizar el documento. Intenta de nuevo en un momento.');
 }
 
-/* Candidatos de No. de Oficio: por folio impreso o por número consecutivo */
-async function buscarNoOficioParaFirma({ folio = '', consecutivo = '' }) {
+/* ══ ¿A qué registro del Minutario corresponde el documento? ══
+   El No. de Oficio es un consecutivo único, pero el folio impreso casi nunca
+   está capturado y a veces el documento trae un número viejo (borrador). Por
+   eso no basta con el número: se juntan candidatos (mismo número, mismo folio,
+   o registros cercanos en fecha dirigidos a la misma persona) y se califican
+   por número, destinatario, asunto y fecha. El mejor se propone como el que
+   corresponde, con las razones a la vista. */
+const VACIAS_FIRMA = new Set(('de del la las los el en y a al para por con sin sobre que se su sus un una uno ' +
+  'lic licenciado licenciada mtro mtra maestro maestra dr dra ing arq cp lae c ' +
+  'director directora general subdirector subdirectora jefe jefa coordinador coordinadora secretario secretaria ' +
+  'titular encargado encargada departamento direccion unidad area oficio sebiso remito solicito envio informo').split(' '));
+function clavesFirma(texto) {
+  return new Set(String(texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3 && !VACIAS_FIRMA.has(w)));
+}
+function parecidoFirma(a, b) {            // proporción de palabras de «a» que aparecen en «b»
+  const A = clavesFirma(a), B = clavesFirma(b);
+  if (!A.size || !B.size) return 0;
+  let n = 0; A.forEach(w => { if (B.has(w)) n++; });
+  return n / Math.sqrt(A.size * B.size);   // una sola palabra en común con un asunto corto no basta
+}
+const diasEntreFirma = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
+
+async function buscarNoOficioParaFirma({ folio = '', consecutivo = '', destinatario = '', asunto = '', resumen = '', fecha = '' }) {
   await ESQUEMA_FIRMA_LISTO;
   const f = String(folio).trim().slice(0, 400);
   const n = String(consecutivo).replace(/\D/g, '').slice(0, 10);
-  if (!f && !n) return [];
+  const fechaDoc = /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : null;
+  const nombres = [...clavesFirma(String(destinatario).split(',')[0])].slice(0, 4);
+  if (!f && !n && !nombres.length) return [];
   const patronFolio = f ? `%${f.replace(/\s+/g, '').replace(/[\\%_]/g, m => '\\' + m)}%` : null;
+  const patronNombre = nombres.length ? `(${nombres.join('|')})` : null;
   const filas = await sql`
     SELECT id, no_oficio, folio, fecha, a_quien_se_dirige, asunto, area_solicitante, fecha_firma, ruta_firma
     FROM no_oficio
     WHERE (${patronFolio}::text IS NOT NULL AND replace(coalesce(folio, ''), ' ', '') ILIKE ${patronFolio})
        OR (${n || null}::text IS NOT NULL AND
            CAST(NULLIF(regexp_replace(no_oficio, '[^0-9].*$', ''), '') AS INTEGER) = ${n ? Number(n) : null}::int)
+       OR (${patronNombre}::text IS NOT NULL
+           AND translate(lower(coalesce(a_quien_se_dirige, '')), 'áéíóúüñ', 'aeiouun') ~ ${patronNombre}
+           AND fecha BETWEEN COALESCE(${fechaDoc}::date, CURRENT_DATE) - 45 AND COALESCE(${fechaDoc}::date, CURRENT_DATE) + 20)
     ORDER BY fecha DESC NULLS LAST, id DESC
-    LIMIT 6`;
-  return filas.map(({ ruta_firma, ...r }) => ({ ...r, firma_pdf: !!ruta_firma && !RE_ERROR.test(ruta_firma) }));
+    LIMIT 150`;
+
+  const califica = (r) => {
+    const razones = [];
+    let p = 0;
+    const numero = String(r.no_oficio || '').replace(/\D.*$/, '');
+    if (n && numero && Number(numero) === Number(n)) { p += 45; razones.push('número'); }
+    if (f && r.folio && r.folio.replace(/\s+/g, '').toUpperCase().includes(f.replace(/\s+/g, '').toUpperCase())) { p += 45; razones.push('folio'); }
+    // Destinatario: qué parte del NOMBRE del documento aparece en el registro (el cargo no cuenta)
+    const nombreDoc = clavesFirma(String(destinatario).split(',')[0]), dest = clavesFirma(r.a_quien_se_dirige);
+    let enComun = 0; nombreDoc.forEach(w => { if (dest.has(w)) enComun++; });
+    const pd = nombreDoc.size ? enComun / nombreDoc.size : 0;
+    if (pd >= 0.5) { p += 25 * pd; razones.push('destinatario'); }
+    const pa = Math.max(parecidoFirma(asunto, r.asunto), 0.8 * parecidoFirma(r.asunto, resumen));
+    if (pa >= 0.34) { p += 25 * Math.min(1, pa); razones.push('asunto'); }
+    if (fechaDoc && r.fecha) {
+      const d = diasEntreFirma(fechaDoc, r.fecha);
+      if (d <= 1) { p += 12; razones.push('fecha'); }
+      else if (d <= 7) { p += 7; razones.push('fecha cercana'); }
+      else if (d > 60) p -= 15;
+    }
+    if (r.fecha_firma) p -= 6;     // ya firmado: menos probable que sea este
+    return { p: Math.round(p), razones };
+  };
+
+  const lista = filas.map(({ ruta_firma, ...r }) => {
+    const { p, razones } = califica(r);
+    return { ...r, firma_pdf: !!ruta_firma && !RE_ERROR.test(ruta_firma), puntos: p, razones };
+  }).filter(r => r.puntos > 10).sort((a, b) => b.puntos - a.puntos).slice(0, 5);
+  // Se propone solo si es claro: buena calificación y bien separado del segundo
+  if (lista[0] && lista[0].puntos >= 40 && (!lista[1] || lista[0].puntos - lista[1].puntos >= 12)) lista[0].sugerido = true;
+  return lista;
 }
 
 app.post('/api/mi-app/analizar', verifyToken, onlyGestionCompleta, upload.single('documento'), async (req, res) => {
@@ -2138,7 +2197,7 @@ app.post('/api/mi-app/analizar', verifyToken, onlyGestionCompleta, upload.single
 });
 
 app.get('/api/mi-app/no-oficio', verifyToken, onlyGestionCompleta, async (req, res) => {
-  try { res.json({ candidatos: await buscarNoOficioParaFirma({ folio: req.query.folio, consecutivo: req.query.numero }) }); }
+  try { res.json({ candidatos: await buscarNoOficioParaFirma({ folio: req.query.folio, consecutivo: req.query.numero, destinatario: req.query.destinatario || '', asunto: req.query.asunto || '', fecha: req.query.fecha || '' }) }); }
   catch (err) { manejarError(res, err, 'No se pudo buscar el No. de Oficio.'); }
 });
 
