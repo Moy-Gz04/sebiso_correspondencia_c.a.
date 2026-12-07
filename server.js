@@ -2049,61 +2049,86 @@ app.get('/api/rubricas-doc/:token', async (req, res) => {
 const ESQUEMA_FIRMA_LISTO = sql`ALTER TABLE no_oficio ADD COLUMN IF NOT EXISTS ruta_firma TEXT`
   .catch(err => console.error('⚠️  No se pudo asegurar la columna ruta_firma:', err.message));
 
-const PROMPT_ANALISIS = `Eres un corrector y asistente de una oficina de gobierno en México. Te doy un documento oficial (oficio, circular, tarjeta informativa u otro). Léelo completo y devuelve SOLO este JSON:
+const PROMPT_ANALISIS = `Eres un corrector de estilo profesional y asistente de una oficina de gobierno en México. Te doy un documento (normalmente un oficio, circular o tarjeta informativa; puede ser otro tipo). Léelo COMPLETO, página por página, y devuelve SOLO este JSON:
 
 {
-  "resumen": "de qué trata el documento en 3 a 5 líneas, en tus palabras: quién lo envía, a quién, qué pide o informa y para cuándo si hay fecha límite",
+  "resumen": "resumen completo en 1 o 2 párrafos (4 a 8 líneas): qué tipo de documento es, quién lo envía, a quién, qué pide o informa, con qué fundamento, qué anexa y para cuándo",
+  "puntos": ["cada punto importante del contenido, uno por elemento: peticiones, instrucciones, datos, montos, fechas, plazos, anexos, compromisos. Frases completas y concretas. Entre 3 y 10 puntos"],
   "tipo": "oficio | circular | tarjeta informativa | otro",
   "folio": "el folio completo de la línea 'Oficio No.' del encabezado, tal como viene impreso (ej. 'SEBISO/CA/INF/3059/2026'), o cadena vacía",
   "consecutivo": "solo los dígitos del número que va justo antes del año en ese folio (en 'SEBISO/CA/INF/3059/2026' es '3059'), o cadena vacía",
   "fecha": "fecha del documento en formato YYYY-MM-DD, o cadena vacía",
+  "remitente": "nombre y cargo de quien firma, o cadena vacía",
   "destinatario": "nombre y cargo de a quién va dirigido, o cadena vacía",
-  "asunto": "el asunto en una frase corta de 4 a 10 palabras, como se anotaría en un libro de registro (ej. 'Solicito copia de resguardos para comodato DIF')",
+  "asunto": "el asunto en una frase corta de 4 a 10 palabras, como se anotaría en un libro de registro",
   "errores": [
-    { "original": "palabra o frase tal como está escrita", "correccion": "cómo debe escribirse", "contexto": "la frase corta donde aparece" }
+    {
+      "tipo": "ortografía | acentuación | puntuación | sintaxis | concordancia | redacción",
+      "original": "el fragmento EXACTO como está escrito (palabra o frase corta)",
+      "correccion": "cómo debe quedar ese mismo fragmento",
+      "explicacion": "por qué, en una frase breve"
+    }
   ]
 }
 
-Reglas:
-- En "errores" anota SOLO errores reales de ortografía, acentos, mayúsculas indebidas, palabras repetidas o de concordancia evidentes. No marques nombres propios, siglas, cargos ni estilo. Si no hay errores, deja la lista vacía [].
-- Nunca inventes datos: si algo no aparece, cadena vacía.
+Cómo revisar (esto es lo más importante; hazlo con el rigor de un corrector de la RAE):
+- Revisa TODAS las oraciones del documento, incluidos encabezado, saludo, cuerpo, despedida, cargos y pie.
+- ortografía y acentuación: letras equivocadas, tildes faltantes o sobrantes (incluye mayúsculas: «Óscar», «Índice»), «sólo»/«solo», «éste»/«este», «aún»/«aun», «porque»/«por qué», etc.
+- puntuación: comas que separan sujeto y verbo, comas faltantes en incisos o vocativos, punto y coma, dos puntos, espacios dobles o antes de signos.
+- sintaxis y concordancia: género, número, tiempos verbales, preposiciones («en base a» → «con base en», «de acuerdo a» → «de acuerdo con»), dequeísmo y queísmo, gerundios mal usados.
+- redacción: repeticiones cercanas, frases ambiguas o demasiado largas, redundancias («volver a reiterar»), uso indebido de mayúsculas en cargos o meses, muletillas administrativas mal construidas. Propón la versión corregida del fragmento.
+- No marques como error los nombres propios, siglas o nombres de instituciones bien escritos.
+- No te limites a pocos errores: anota todos los que encuentres (hasta 40), del más grave al más leve. Si de verdad no hay, deja la lista vacía [].
+- Nunca inventes datos del documento: si algo no aparece, cadena vacía.
 - Devuelve ÚNICAMENTE el objeto JSON.`;
 
 async function analizarDocumentoConIA(base64, mimeType) {
-  const MODELOS = ['gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-3-flash-preview'];
+  // Primero los modelos completos (mejor revisión); los ligeros solo como respaldo.
+  const MODELOS = [
+    { id: 'gemini-3.6-flash', ms: 110000, completo: true },
+    { id: 'gemini-3-flash-preview', ms: 110000, completo: true },
+    { id: 'gemini-3.1-flash-lite', ms: 60000, completo: false },
+    { id: 'gemini-flash-lite-latest', ms: 60000, completo: false },
+  ];
   const CUENTAS = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_3, process.env.GEMINI_API_KEY_5].filter(Boolean);
   if (!CUENTAS.length) throw new Error('El servidor no tiene configurada la IA.');
-  for (const key of CUENTAS) {
-    for (const modelo of MODELOS) {
-      const controller = new AbortController();
-      const limite = setTimeout(() => controller.abort(), 60000);
-      try {
-        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${key}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: PROMPT_ANALISIS }, { inline_data: { mime_type: mimeType, data: base64 } }] }],
-            generationConfig: { maxOutputTokens: 8192, responseMimeType: 'application/json' },
-          }),
-        });
-        const data = await resp.json();
-        const texto = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
-        if (!texto) { console.warn(`⚠️  Análisis (${modelo}) sin texto (HTTP ${resp.status}).`); continue; }
-        const p = JSON.parse(texto);
-        const s = (v) => (typeof v === 'string' ? v.trim() : '');
-        return {
-          resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha), destinatario: s(p.destinatario), asunto: s(p.asunto),
-          // El No. de Oficio es el número antes del año en el folio (SEBISO/CA/INF/3059/2026 → 3059);
-          // se toma del folio directamente y solo si no se puede, del que dio la IA.
-          consecutivo: ((s(p.folio).match(/(\d+)\s*\/\s*(?:19|20)\d{2}\s*$/) || [])[1]) || s(String(p.consecutivo ?? '')).replace(/\D/g, ''),
-          errores: (Array.isArray(p.errores) ? p.errores : [])
-            .map(e => ({ original: s(e?.original), correccion: s(e?.correccion), contexto: s(e?.contexto) }))
-            .filter(e => e.original && e.correccion && e.original !== e.correccion).slice(0, 60),
-        };
-      } catch (err) {
-        console.warn(`⚠️  Análisis (${modelo}) falló: ${err.name === 'AbortError' ? 'tardó demasiado' : err.message}`);
-      } finally {
-        clearTimeout(limite);
-      }
+  // Se recorren primero los modelos completos en todas las cuentas, luego los ligeros.
+  const combos = [];
+  for (const m of MODELOS) for (const key of CUENTAS) combos.push({ ...m, key });
+  for (const { id: modelo, ms, completo, key } of combos) {
+    const controller = new AbortController();
+    const limite = setTimeout(() => controller.abort(), ms);
+    const inicio = Date.now();
+    try {
+      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${key}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: PROMPT_ANALISIS }, { inline_data: { mime_type: mimeType, data: base64 } }] }],
+          generationConfig: { maxOutputTokens: 16384, temperature: 0.2, responseMimeType: 'application/json' },
+        }),
+      });
+      const data = await resp.json();
+      const texto = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
+      if (!texto) { console.warn(`⚠️  Análisis (${modelo}) sin texto (HTTP ${resp.status}, ${data?.candidates?.[0]?.finishReason || data?.error?.status || ''}).`); continue; }
+      const p = JSON.parse(texto);
+      const s = (v) => (typeof v === 'string' ? v.trim() : '');
+      console.log(`🧠  Análisis con ${modelo} en ${Math.round((Date.now() - inicio) / 1000)} s`);
+      return {
+        modelo, revisionCompleta: completo,
+        resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha),
+        remitente: s(p.remitente), destinatario: s(p.destinatario), asunto: s(p.asunto),
+        puntos: (Array.isArray(p.puntos) ? p.puntos : []).map(s).filter(Boolean).slice(0, 12),
+        // El No. de Oficio es el número antes del año en el folio (SEBISO/CA/INF/3059/2026 → 3059);
+        // se toma del folio directamente y solo si no se puede, del que dio la IA.
+        consecutivo: ((s(p.folio).match(/(\d+)\s*\/\s*(?:19|20)\d{2}\s*$/) || [])[1]) || s(String(p.consecutivo ?? '')).replace(/\D/g, ''),
+        errores: (Array.isArray(p.errores) ? p.errores : [])
+          .map(e => ({ tipo: s(e?.tipo).toLowerCase(), original: s(e?.original), correccion: s(e?.correccion), explicacion: s(e?.explicacion) }))
+          .filter(e => e.original && e.correccion && e.original !== e.correccion).slice(0, 40),
+      };
+    } catch (err) {
+      console.warn(`⚠️  Análisis (${modelo}) falló: ${err.name === 'AbortError' ? 'tardó demasiado' : err.message}`);
+    } finally {
+      clearTimeout(limite);
     }
   }
   throw new Error('La IA no pudo analizar el documento. Intenta de nuevo en un momento.');
@@ -2193,13 +2218,84 @@ async function buscarNoOficioParaFirma({ folio = '', consecutivo = '', destinata
   return lista;
 }
 
+/* ══ MI APP · HISTORIAL (control interno personal) ══
+   Cada documento que se analiza en Rúbrica o Firma queda aquí, por usuario.
+   Al registrar la firma se le agrega el No. de Oficio y a quién se le entrega
+   (solicitante / área del Minutario); la persona lo marca como Entregado. */
+const HISTORIAL_LISTO = sql`
+  CREATE TABLE IF NOT EXISTS mi_app_historial (
+    id            SERIAL PRIMARY KEY,
+    usuario       VARCHAR(80) NOT NULL,
+    tipo          VARCHAR(10) NOT NULL,
+    archivo       VARCHAR(200),
+    folio         VARCHAR(400),
+    asunto        TEXT,
+    remitente     VARCHAR(300),
+    errores       INTEGER NOT NULL DEFAULT 0,
+    no_oficio_id  INTEGER,
+    no_oficio     VARCHAR(60),
+    entregar_a    VARCHAR(300),
+    fecha_firma   DATE,
+    entregado_en  TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`.catch(err => console.error('⚠️  No se pudo asegurar la tabla mi_app_historial:', err.message));
+
+async function guardarEnHistorial(usuario, tipo, archivo, a) {
+  try {
+    await HISTORIAL_LISTO;
+    const [h] = await sql`
+      INSERT INTO mi_app_historial (usuario, tipo, archivo, folio, asunto, remitente, errores)
+      VALUES (${usuario}, ${tipo === 'rubrica' ? 'rubrica' : 'firma'}, ${truncar(archivo, 200) || null}, ${truncar(a.folio, 400) || null},
+              ${a.asunto || a.resumen?.slice(0, 200) || null}, ${truncar(a.remitente, 300) || null}, ${a.errores?.length || 0})
+      RETURNING id`;
+    return h.id;
+  } catch (err) {
+    console.error('⚠️  No se pudo guardar en el historial de Mi App:', err.message);
+    return null;
+  }
+}
+
+app.get('/api/mi-app/historial', verifyToken, onlyGestionCompleta, async (req, res) => {
+  try {
+    await HISTORIAL_LISTO;
+    const entregados = req.query.estado === 'entregado';
+    const filas = await sql`
+      SELECT * FROM mi_app_historial
+      WHERE usuario = ${req.user.username} AND (entregado_en IS NOT NULL) = ${entregados}
+      ORDER BY COALESCE(entregado_en, created_at) DESC
+      LIMIT 300`;
+    const [{ pendientes, entregados: hechos }] = await sql`
+      SELECT count(*) FILTER (WHERE entregado_en IS NULL)::int AS pendientes,
+             count(*) FILTER (WHERE entregado_en IS NOT NULL)::int AS entregados
+      FROM mi_app_historial WHERE usuario = ${req.user.username}`;
+    res.json({ items: filas, pendientes, entregados: hechos });
+  } catch (err) {
+    manejarError(res, err, 'No se pudo cargar el historial.');
+  }
+});
+
+app.put('/api/mi-app/historial/:id', verifyToken, onlyGestionCompleta, async (req, res) => {
+  try {
+    await HISTORIAL_LISTO;
+    const entregado = req.body?.entregado === true;
+    const [h] = await sql`
+      UPDATE mi_app_historial SET entregado_en = ${entregado ? new Date().toISOString() : null}
+      WHERE id = ${req.params.id} AND usuario = ${req.user.username} RETURNING *`;
+    if (!h) return res.status(404).json({ mensaje: 'No encontrado.' });
+    res.json(h);
+  } catch (err) {
+    manejarError(res, err, 'No se pudo actualizar el historial.');
+  }
+});
+
 app.post('/api/mi-app/analizar', verifyToken, onlyGestionCompleta, upload.single('documento'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ mensaje: 'No se recibió ningún documento.' });
     if (req.file.size > 18 * 1024 * 1024) return res.status(400).json({ mensaje: 'El documento pesa más de 18 MB; la IA no puede leerlo.' });
     const analisis = await analizarDocumentoConIA(req.file.buffer.toString('base64'), req.file.mimetype || 'application/pdf');
     const candidatos = await buscarNoOficioParaFirma(analisis);
-    res.json({ analisis, candidatos });
+    const historial_id = await guardarEnHistorial(req.user.username, req.body?.tipo, req.file.originalname, analisis);
+    res.json({ analisis, candidatos, historial_id });
   } catch (err) {
     if (/IA/.test(err.message)) return res.status(502).json({ mensaje: err.message });
     manejarError(res, err, 'No se pudo analizar el documento.');
@@ -2215,13 +2311,20 @@ app.get('/api/mi-app/no-oficio', verifyToken, onlyGestionCompleta, async (req, r
 app.post('/api/mi-app/firma', verifyToken, onlyGestionCompleta, upload.single('documento'), async (req, res) => {
   try {
     await ESQUEMA_FIRMA_LISTO;
-    const { id, fecha_firma } = req.body;
+    const { id, fecha_firma, historial_id } = req.body;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha_firma || '')) return res.status(400).json({ mensaje: 'Falta la fecha de firma.' });
     if (!req.file) return res.status(400).json({ mensaje: 'Falta el PDF.' });
     const marca = marcaPendiente();
     const [r] = await sql`UPDATE no_oficio SET fecha_firma = ${fecha_firma}, ruta_firma = ${marca}, updated_at = NOW()
-      WHERE id = ${id} RETURNING id, no_oficio, area_solicitante`;
+      WHERE id = ${id} RETURNING id, no_oficio, area_solicitante, solicitante`;
     if (!r) return res.status(404).json({ mensaje: 'Ese No. de Oficio ya no existe.' });
+    if (historial_id) {
+      const entregarA = [r.solicitante, r.area_solicitante].filter(Boolean).join(' · ') || null;
+      await HISTORIAL_LISTO;
+      await sql`UPDATE mi_app_historial SET no_oficio_id = ${r.id}, no_oficio = ${r.no_oficio}, entregar_a = ${truncar(entregarA, 300)},
+        fecha_firma = ${fecha_firma} WHERE id = ${historial_id} AND usuario = ${req.user.username}`
+        .catch(e => console.warn('⚠️  Historial de Mi App:', e.message));
+    }
     console.log(`✍️  Firma registrada por ${req.user.username}: No. de Oficio ${r.no_oficio} (${fecha_firma})`);
     res.json({ ok: true, no_oficio: r.no_oficio });
     encolarSubidaDoc({ id: r.id, slot: 'firma', file: req.file, marca, carpeta: AREA_CON_GESTION_COMPLETA });
