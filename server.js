@@ -2061,6 +2061,15 @@ const PROMPT_ANALISIS = `Eres un corrector de estilo profesional y asistente de 
   "remitente": "nombre y cargo de quien firma, o cadena vacía",
   "destinatario": "nombre y cargo de a quién va dirigido, o cadena vacía",
   "asunto": "el asunto en una frase corta de 4 a 10 palabras, como se anotaría en un libro de registro",
+  "evento": {
+    "titulo": "si el documento convoca o invita a algo (reunión, evento, mesa de trabajo, audiencia, capacitación, entrega, inauguración…): nombre corto y claro, ej. 'Reunión de seguimiento del programa PUTS'. Si no convoca a nada, cadena vacía",
+    "fecha": "fecha EN QUE OCURRE el evento (no la fecha del oficio) en formato YYYY-MM-DD, o cadena vacía",
+    "hora_inicio": "hora de inicio en formato 24 h HH:MM (ej. '10:00 hrs' → '10:00', '4:30 p.m.' → '16:30'), o cadena vacía",
+    "hora_fin": "hora de término en HH:MM SOLO si el documento la dice expresamente, si no cadena vacía",
+    "lugar": "lugar o sede completa (salón, edificio, dirección, o 'Videoconferencia' + liga), o cadena vacía",
+    "categoria": "reunion | evento | audiencia | entrega | recordatorio",
+    "detalle": "lo que hay que saber para asistir: quién convoca, orden del día, qué llevar, a quién se pide asistir"
+  },
   "errores": [
     {
       "tipo": "ortografía | acentuación | puntuación | sintaxis | concordancia | redacción",
@@ -2081,6 +2090,35 @@ Cómo revisar (esto es lo más importante; hazlo con el rigor de un corrector de
 - No te limites a pocos errores: anota todos los que encuentres (hasta 40), del más grave al más leve. Si de verdad no hay, deja la lista vacía [].
 - Nunca inventes datos del documento: si algo no aparece, cadena vacía.
 - Devuelve ÚNICAMENTE el objeto JSON.`;
+
+/* Evento detectado en el documento, listo para la Agenda. Si el documento no
+   dice la hora de término, se pone una hora después del inicio. */
+function normalizarEvento(e) {
+  const s = (v) => (typeof v === 'string' ? v.trim() : '');
+  const hora = (v) => {
+    const m = /^(\d{1,2})[:.](\d{2})/.exec(s(v));
+    if (!m || +m[1] > 23 || +m[2] > 59) return '';
+    return `${m[1].padStart(2, '0')}:${m[2]}`;
+  };
+  const ev = e && typeof e === 'object' ? e : {};
+  const hi = hora(ev.hora_inicio);
+  let hf = hora(ev.hora_fin);
+  if (hi && (!hf || hf <= hi)) {
+    const [h, m] = hi.split(':').map(Number);
+    hf = h >= 23 ? '23:59' : `${String(h + 1).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  const cats = ['reunion', 'evento', 'audiencia', 'entrega', 'recordatorio'];
+  const cat = s(ev.categoria).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return {
+    titulo: s(ev.titulo).slice(0, 200),
+    fecha: /^\d{4}-\d{2}-\d{2}$/.test(s(ev.fecha)) ? s(ev.fecha) : '',
+    hora_inicio: hi, hora_fin: hi ? hf : '',
+    hora_fin_del_documento: !!hora(ev.hora_fin),
+    lugar: s(ev.lugar).slice(0, 200),
+    categoria: cats.includes(cat) ? cat : 'reunion',
+    detalle: s(ev.detalle).slice(0, 2000),
+  };
+}
 
 async function analizarDocumentoConIA(base64, mimeType) {
   const CUENTAS = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_3, process.env.GEMINI_API_KEY_5].filter(Boolean);
@@ -2109,6 +2147,7 @@ async function analizarDocumentoConIA(base64, mimeType) {
         resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha),
         remitente: s(p.remitente), destinatario: s(p.destinatario), asunto: s(p.asunto),
         puntos: (Array.isArray(p.puntos) ? p.puntos : []).map(s).filter(Boolean).slice(0, 12),
+        evento: normalizarEvento(p.evento),
         // El No. de Oficio es el número antes del año en el folio (SEBISO/CA/INF/3059/2026 → 3059);
         // se toma del folio directamente y solo si no se puede, del que dio la IA.
         consecutivo: ((s(p.folio).match(/(\d+)\s*\/\s*(?:19|20)\d{2}\s*$/) || [])[1]) || s(String(p.consecutivo ?? '')).replace(/\D/g, ''),
@@ -2247,6 +2286,7 @@ const HISTORIAL_LISTO = sql`
   )`.catch(err => console.error('⚠️  No se pudo asegurar la tabla mi_app_historial:', err.message));
 
 async function guardarEnHistorial(usuario, tipo, archivo, a) {
+  if (tipo === 'agenda') return null;
   try {
     await HISTORIAL_LISTO;
     const [h] = await sql`
