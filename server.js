@@ -2083,19 +2083,11 @@ Cómo revisar (esto es lo más importante; hazlo con el rigor de un corrector de
 - Devuelve ÚNICAMENTE el objeto JSON.`;
 
 async function analizarDocumentoConIA(base64, mimeType) {
-  // Primero los modelos completos (mejor revisión); los ligeros solo como respaldo.
-  const MODELOS = [
-    { id: 'gemini-3.6-flash', ms: 110000, completo: true },
-    { id: 'gemini-3-flash-preview', ms: 110000, completo: true },
-    { id: 'gemini-3.1-flash-lite', ms: 60000, completo: false },
-    { id: 'gemini-flash-lite-latest', ms: 60000, completo: false },
-  ];
   const CUENTAS = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_3, process.env.GEMINI_API_KEY_5].filter(Boolean);
   if (!CUENTAS.length) throw new Error('El servidor no tiene configurada la IA.');
-  // Se recorren primero los modelos completos en todas las cuentas, luego los ligeros.
-  const combos = [];
-  for (const m of MODELOS) for (const key of CUENTAS) combos.push({ ...m, key });
-  for (const { id: modelo, ms, completo, key } of combos) {
+  const s = (v) => (typeof v === 'string' ? v.trim() : '');
+
+  async function intentar(modelo, key, ms, completo) {
     const controller = new AbortController();
     const limite = setTimeout(() => controller.abort(), ms);
     const inicio = Date.now();
@@ -2109,9 +2101,8 @@ async function analizarDocumentoConIA(base64, mimeType) {
       });
       const data = await resp.json();
       const texto = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
-      if (!texto) { console.warn(`⚠️  Análisis (${modelo}) sin texto (HTTP ${resp.status}, ${data?.candidates?.[0]?.finishReason || data?.error?.status || ''}).`); continue; }
+      if (!texto) throw new Error(`sin texto (HTTP ${resp.status}, ${data?.candidates?.[0]?.finishReason || data?.error?.status || ''})`);
       const p = JSON.parse(texto);
-      const s = (v) => (typeof v === 'string' ? v.trim() : '');
       console.log(`🧠  Análisis con ${modelo} en ${Math.round((Date.now() - inicio) / 1000)} s`);
       return {
         modelo, revisionCompleta: completo,
@@ -2127,8 +2118,23 @@ async function analizarDocumentoConIA(base64, mimeType) {
       };
     } catch (err) {
       console.warn(`⚠️  Análisis (${modelo}) falló: ${err.name === 'AbortError' ? 'tardó demasiado' : err.message}`);
+      throw err;
     } finally {
       clearTimeout(limite);
+    }
+  }
+
+  // 1) Los dos modelos completos a la vez (con cuentas distintas si las hay): gana el primero.
+  const COMPLETOS = ['gemini-3.6-flash', 'gemini-3-flash-preview'];
+  for (let ronda = 0; ronda < CUENTAS.length; ronda++) {
+    try {
+      return await Promise.any(COMPLETOS.map((m, i) => intentar(m, CUENTAS[(ronda + i) % CUENTAS.length], 150000, true)));
+    } catch { /* ambos fallaron con estas cuentas: siguiente ronda */ }
+  }
+  // 2) Respaldo: modelos ligeros (revisión rápida).
+  for (const key of CUENTAS) {
+    for (const m of ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest']) {
+      try { return await intentar(m, key, 60000, false); } catch { /* siguiente */ }
     }
   }
   throw new Error('La IA no pudo analizar el documento. Intenta de nuevo en un momento.');
@@ -2288,18 +2294,43 @@ app.put('/api/mi-app/historial/:id', verifyToken, onlyGestionCompleta, async (re
   }
 });
 
+/* El análisis tarda de 30 s a 2 min: corre en segundo plano y Mi App pregunta
+   cada pocos segundos (así ninguna petición queda abierta tanto tiempo que el
+   proxy de Render la corte). Los trabajos viven en memoria 30 minutos. */
+const TRABAJOS_ANALISIS = new Map();
 app.post('/api/mi-app/analizar', verifyToken, onlyGestionCompleta, upload.single('documento'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ mensaje: 'No se recibió ningún documento.' });
     if (req.file.size > 18 * 1024 * 1024) return res.status(400).json({ mensaje: 'El documento pesa más de 18 MB; la IA no puede leerlo.' });
-    const analisis = await analizarDocumentoConIA(req.file.buffer.toString('base64'), req.file.mimetype || 'application/pdf');
-    const candidatos = await buscarNoOficioParaFirma(analisis);
-    const historial_id = await guardarEnHistorial(req.user.username, req.body?.tipo, req.file.originalname, analisis);
-    res.json({ analisis, candidatos, historial_id });
+    const id = randomUUID();
+    const trabajo = { usuario: req.user.username, estado: 'trabajando', creado: Date.now() };
+    TRABAJOS_ANALISIS.set(id, trabajo);
+    res.status(202).json({ trabajo: id });
+    const { username } = req.user, tipo = req.body?.tipo, archivo = req.file.originalname;
+    const base64 = req.file.buffer.toString('base64'), mime = req.file.mimetype || 'application/pdf';
+    (async () => {
+      try {
+        const analisis = await analizarDocumentoConIA(base64, mime);
+        const candidatos = await buscarNoOficioParaFirma(analisis);
+        const historial_id = await guardarEnHistorial(username, tipo, archivo, analisis);
+        Object.assign(trabajo, { estado: 'listo', resultado: { analisis, candidatos, historial_id } });
+      } catch (err) {
+        console.error('⚠️  Análisis de Mi App falló:', err.message);
+        Object.assign(trabajo, { estado: 'error', mensaje: /IA/.test(err.message) ? err.message : 'No se pudo analizar el documento.' });
+      }
+    })();
+    for (const [k, t] of TRABAJOS_ANALISIS) if (Date.now() - t.creado > 30 * 60 * 1000) TRABAJOS_ANALISIS.delete(k);
   } catch (err) {
-    if (/IA/.test(err.message)) return res.status(502).json({ mensaje: err.message });
     manejarError(res, err, 'No se pudo analizar el documento.');
   }
+});
+
+app.get('/api/mi-app/analizar/:id', verifyToken, onlyGestionCompleta, (req, res) => {
+  const t = TRABAJOS_ANALISIS.get(req.params.id);
+  if (!t || t.usuario !== req.user.username) return res.status(404).json({ mensaje: 'El análisis ya no existe; vuelve a subir el documento.' });
+  if (t.estado === 'trabajando') return res.json({ estado: 'trabajando', segundos: Math.round((Date.now() - t.creado) / 1000) });
+  if (t.estado === 'error') return res.status(502).json({ mensaje: t.mensaje });
+  res.json({ estado: 'listo', ...t.resultado });
 });
 
 app.get('/api/mi-app/no-oficio', verifyToken, onlyGestionCompleta, async (req, res) => {
