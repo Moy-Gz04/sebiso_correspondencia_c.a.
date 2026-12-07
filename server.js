@@ -2054,8 +2054,8 @@ const PROMPT_ANALISIS = `Eres un corrector y asistente de una oficina de gobiern
 {
   "resumen": "de qué trata el documento en 3 a 5 líneas, en tus palabras: quién lo envía, a quién, qué pide o informa y para cuándo si hay fecha límite",
   "tipo": "oficio | circular | tarjeta informativa | otro",
-  "folio": "el número/folio completo tal como viene impreso (ej. 'SEBISO/CA/DRF/167/2026'), o cadena vacía",
-  "consecutivo": "solo los dígitos del número consecutivo del folio (en 'SEBISO/CA/DRF/167/2026' es '167'), o cadena vacía",
+  "folio": "el folio completo de la línea 'Oficio No.' del encabezado, tal como viene impreso (ej. 'SEBISO/CA/INF/3059/2026'), o cadena vacía",
+  "consecutivo": "solo los dígitos del número que va justo antes del año en ese folio (en 'SEBISO/CA/INF/3059/2026' es '3059'), o cadena vacía",
   "fecha": "fecha del documento en formato YYYY-MM-DD, o cadena vacía",
   "destinatario": "nombre y cargo de a quién va dirigido, o cadena vacía",
   "asunto": "el asunto en una frase corta de 4 a 10 palabras, como se anotaría en un libro de registro (ej. 'Solicito copia de resguardos para comodato DIF')",
@@ -2092,7 +2092,9 @@ async function analizarDocumentoConIA(base64, mimeType) {
         const s = (v) => (typeof v === 'string' ? v.trim() : '');
         return {
           resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha), destinatario: s(p.destinatario), asunto: s(p.asunto),
-          consecutivo: s(String(p.consecutivo ?? '')).replace(/\D/g, ''),
+          // El No. de Oficio es el número antes del año en el folio (SEBISO/CA/INF/3059/2026 → 3059);
+          // se toma del folio directamente y solo si no se puede, del que dio la IA.
+          consecutivo: ((s(p.folio).match(/(\d+)\s*\/\s*(?:19|20)\d{2}\s*$/) || [])[1]) || s(String(p.consecutivo ?? '')).replace(/\D/g, ''),
           errores: (Array.isArray(p.errores) ? p.errores : [])
             .map(e => ({ original: s(e?.original), correccion: s(e?.correccion), contexto: s(e?.contexto) }))
             .filter(e => e.original && e.correccion && e.original !== e.correccion).slice(0, 60),
@@ -2177,9 +2179,17 @@ async function buscarNoOficioParaFirma({ folio = '', consecutivo = '', destinata
   const lista = filas.map(({ ruta_firma, ...r }) => {
     const { p, razones } = califica(r);
     return { ...r, firma_pdf: !!ruta_firma && !RE_ERROR.test(ruta_firma), puntos: p, razones };
-  }).filter(r => r.puntos > 10).sort((a, b) => b.puntos - a.puntos).slice(0, 5);
+  }).filter(r => r.puntos > 10 || r.razones.includes("número")).sort((a, b) => b.puntos - a.puntos);
   // Se propone solo si es claro: buena calificación y bien separado del segundo
+  // El número del «Oficio No.» manda: si existe ese No. de Oficio en el Minutario, es ese
+  // (aunque el asunto capturado no se parezca). El contenido solo decide cuando no hay número.
+  const porNumero = lista.filter(r => r.razones.includes('número') || r.razones.includes('folio'));
+  if (porNumero.length) {
+    porNumero[0].sugerido = true;
+    return [porNumero[0], ...lista.filter(r => r !== porNumero[0])].slice(0, 5);
+  }
   if (lista[0] && lista[0].puntos >= 40 && (!lista[1] || lista[0].puntos - lista[1].puntos >= 12)) lista[0].sugerido = true;
+  lista.splice(5);
   return lista;
 }
 
