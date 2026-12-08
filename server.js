@@ -2166,7 +2166,8 @@ async function analizarDocumentoConIA(base64, mimeType) {
         evento: normalizarEvento(p.evento),
         // El No. de Oficio es el número antes del año en el folio (SEBISO/CA/INF/3059/2026 → 3059);
         // se toma del folio directamente y solo si no se puede, del que dio la IA.
-        consecutivo: ((s(p.folio).match(/(\d+)\s*\/\s*(?:19|20)\d{2}\s*$/) || [])[1]) || s(String(p.consecutivo ?? '')).replace(/\D/g, ''),
+        // Sin «…/año» en el folio NO hay No. de Oficio (p. ej. una Nota «0166»): no se adivina.
+        consecutivo: (s(p.folio).match(/(\d+)\s*\/\s*(?:19|20)\d{2}\s*$/) || [])[1] || '',
         errores: (Array.isArray(p.errores) ? p.errores : [])
           .map(e => ({ tipo: s(e?.tipo).toLowerCase(), original: s(e?.original), correccion: s(e?.correccion), explicacion: s(e?.explicacion) }))
           .filter(e => e.original && e.correccion && e.original !== e.correccion).slice(0, 40),
@@ -2220,7 +2221,8 @@ const diasEntreFirma = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000
 
 async function buscarNoOficioParaFirma({ folio = '', consecutivo = '', destinatario = '', asunto = '', resumen = '', fecha = '' }) {
   await ESQUEMA_FIRMA_LISTO;
-  const f = String(folio).trim().slice(0, 400);
+  // Solo un folio con «…/año» identifica un oficio; un número suelto no basta
+  const f = /\d+\s*\/\s*(?:19|20)\d{2}\s*$/.test(String(folio).trim()) ? String(folio).trim().slice(0, 400) : '';
   const n = String(consecutivo).replace(/\D/g, '').slice(0, 10);
   const fechaDoc = /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : null;
   const nombres = [...clavesFirma(String(destinatario).split(',')[0])].slice(0, 4);
