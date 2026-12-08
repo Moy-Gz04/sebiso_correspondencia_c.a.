@@ -18,6 +18,7 @@ import jwt                from 'jsonwebtoken';
 import { randomUUID, randomBytes } from 'crypto';
 import { registrarAsistencia } from './asistencia.js';
 import { registrarAgenda } from './agenda.js';
+import { registrarAgendaPersonal } from './agenda-personal.js';
 
 dotenv.config();
 
@@ -4547,6 +4548,7 @@ registrarAsistencia(app, { sql, verifyToken, manejarError });
 
 /* ══ AGENDA (Coordinación) — ver agenda.js ══ */
 registrarAgenda(app, { sql, verifyToken, onlyGestionCompleta, manejarError });
+registrarAgendaPersonal(app, { sql, verifyToken, manejarError });
 
 app.use('/api', (req, res) => res.status(404).json({ mensaje: 'Ruta no encontrada.' }));
 
