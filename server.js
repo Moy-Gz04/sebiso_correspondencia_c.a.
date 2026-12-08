@@ -2311,7 +2311,7 @@ async function guardarEnHistorial(usuario, tipo, archivo, a) {
       INSERT INTO mi_app_historial (usuario, tipo, archivo, folio, asunto, remitente, errores, resumen, destinatario, fecha_doc)
       VALUES (${usuario}, ${tipo === 'rubrica' ? 'rubrica' : 'firma'}, ${truncar(archivo, 200) || null}, ${truncar(a.folio, 400) || null},
               ${a.asunto || a.resumen?.slice(0, 200) || null}, ${truncar(a.remitente, 300) || null}, ${a.errores?.length || 0},
-              ${a.resumen || null}, ${truncar(a.destinatario, 300) || null}, ${/^d{4}-d{2}-d{2}$/.test(a.fecha || '') ? a.fecha : null})
+              ${a.resumen || null}, ${truncar(a.destinatario, 300) || null}, ${/^\d{4}-\d{2}-\d{2}$/.test(a.fecha || '') ? a.fecha : null})
       RETURNING id`;
     return h.id;
   } catch (err) {
