@@ -2061,6 +2061,9 @@ const PROMPT_ANALISIS = `Eres un corrector de estilo profesional y asistente de 
   "remitente": "nombre y cargo de quien firma, o cadena vacía",
   "destinatario": "nombre y cargo de a quién va dirigido, o cadena vacía",
   "asunto": "el asunto en una frase corta de 4 a 10 palabras, como se anotaría en un libro de registro",
+  "f_sello": "fecha del sello de recibido si hay uno visible, en formato YYYY-MM-DD, o cadena vacía",
+  "dependencia": "la institución de la que proviene seguida del área o dirección de quien firma, separadas por coma (el área sale del cargo del firmante: 'Director de Gestión Institucional' → 'Dirección de Gestión Institucional'). Ej.: 'SEBISO, Secretaría de Bienestar e Inclusión Social'. Máximo 110 caracteres: usa siglas si no cabe",
+  "descripcion_breve": "resumen breve del asunto en 2 o 3 líneas (máximo 300 caracteres), con los datos clave (qué envía o pide, cifras, municipios, programa)",
   "evento": {
     "titulo": "si el documento convoca o invita a algo (reunión, evento, mesa de trabajo, audiencia, capacitación, entrega, inauguración…): nombre corto y claro, ej. 'Reunión de seguimiento del programa PUTS'. Si no convoca a nada, cadena vacía",
     "fecha": "fecha EN QUE OCURRE el evento (no la fecha del oficio) en formato YYYY-MM-DD, o cadena vacía",
@@ -2146,6 +2149,8 @@ async function analizarDocumentoConIA(base64, mimeType) {
         modelo, revisionCompleta: completo,
         resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha),
         remitente: s(p.remitente), destinatario: s(p.destinatario), asunto: s(p.asunto),
+        f_sello: /^d{4}-d{2}-d{2}$/.test(s(p.f_sello)) ? s(p.f_sello) : '',
+        dependencia: s(p.dependencia).slice(0, 120), descripcion_breve: s(p.descripcion_breve).slice(0, 600),
         puntos: (Array.isArray(p.puntos) ? p.puntos : []).map(s).filter(Boolean).slice(0, 12),
         evento: normalizarEvento(p.evento),
         // El No. de Oficio es el número antes del año en el folio (SEBISO/CA/INF/3059/2026 → 3059);
