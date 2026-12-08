@@ -2272,7 +2272,7 @@ async function buscarNoOficioParaFirma({ folio = '', consecutivo = '', destinata
   const porNumero = lista.filter(r => r.razones.includes('número') || r.razones.includes('folio'));
   if (porNumero.length) {
     porNumero[0].sugerido = true;
-    return [porNumero[0], ...lista.filter(r => r !== porNumero[0])].slice(0, 5);
+    return [porNumero[0]];   // el número antes del año decide: solo puede ser ese
   }
   if (lista[0] && lista[0].puntos >= 40 && (!lista[1] || lista[0].puntos - lista[1].puntos >= 12)) lista[0].sugerido = true;
   lista.splice(5);
