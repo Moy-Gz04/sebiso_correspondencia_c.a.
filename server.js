@@ -2320,6 +2320,18 @@ app.get('/api/mi-app/historial', verifyToken, onlyGestionCompleta, async (req, r
   }
 });
 
+/* Eliminar un registro del historial personal (no toca el Minutario) */
+app.delete('/api/mi-app/historial/:id', verifyToken, onlyGestionCompleta, async (req, res) => {
+  try {
+    await HISTORIAL_LISTO;
+    const [h] = await sql`DELETE FROM mi_app_historial WHERE id = ${req.params.id} AND usuario = ${req.user.username} RETURNING id`;
+    if (!h) return res.status(404).json({ mensaje: 'No encontrado.' });
+    res.json({ ok: true });
+  } catch (err) {
+    manejarError(res, err, 'No se pudo eliminar del historial.');
+  }
+});
+
 app.put('/api/mi-app/historial/:id', verifyToken, onlyGestionCompleta, async (req, res) => {
   try {
     await HISTORIAL_LISTO;
