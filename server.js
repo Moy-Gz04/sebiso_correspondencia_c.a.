@@ -2151,6 +2151,10 @@ async function analizarDocumentoConIA(base64, mimeType) {
       const texto = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
       if (!texto) throw new Error(`sin texto (HTTP ${resp.status}, ${data?.candidates?.[0]?.finishReason || data?.error?.status || ''})`);
       const p = JSON.parse(texto);
+      // Una respuesta «vacía» (sin resumen o sin ningún dato del documento) no gana la carrera:
+      // se descarta para que conteste el otro modelo.
+      const conDatos = [p.folio, p.fecha, p.remitente, p.destinatario].some(v => typeof v === 'string' && v.trim());
+      if (!s(p.resumen) || (!conDatos && !(Array.isArray(p.puntos) && p.puntos.length))) throw new Error('respuesta sin datos');
       console.log(`🧠  Análisis con ${modelo} en ${Math.round((Date.now() - inicio) / 1000)} s`);
       return {
         modelo, revisionCompleta: completo,
