@@ -399,6 +399,13 @@ async function procesarSubidaDoc({ id, slot, file, marca, carpeta = null, ronda 
     else if (filasR.length) console.error(`❌  Documento de la rúbrica ${id} no se pudo subir a Drive (marcado como error).`);
     return;
   }
+  // PDF de Mi App en espera de «Integrado»: se guarda en el historial, no en el Minutario.
+  if (slot === 'historial') {
+    const filasH = await sql`UPDATE mi_app_historial SET ruta_doc = ${valor} WHERE id = ${id} AND ruta_doc = ${marca} RETURNING id`;
+    if (filasH.length && url) console.log(`📎  PDF del historial de Mi App ${id} listo en Drive.`);
+    else if (filasH.length) console.error(`❌  PDF del historial de Mi App ${id} no se pudo subir a Drive.`);
+    return;
+  }
   // PDF firmado (Mi App → Firma): vive en no_oficio.ruta_firma y se ve desde el Minutario.
   if (slot === 'firma') {
     const filasF = await sql`UPDATE no_oficio SET ruta_firma = ${valor} WHERE id = ${id} AND ruta_firma = ${marca} RETURNING id`;
@@ -2288,7 +2295,9 @@ const HISTORIAL_LISTO = sql`
     fecha_firma   DATE,
     entregado_en  TIMESTAMPTZ,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  )`.catch(err => console.error('⚠️  No se pudo asegurar la tabla mi_app_historial:', err.message));
+  )`
+  .then(() => sql`ALTER TABLE mi_app_historial ADD COLUMN IF NOT EXISTS ruta_doc TEXT, ADD COLUMN IF NOT EXISTS integrado_en TIMESTAMPTZ`)
+  .catch(err => console.error('⚠️  No se pudo asegurar la tabla mi_app_historial:', err.message));
 
 async function guardarEnHistorial(usuario, tipo, archivo, a) {
   if (tipo === 'agenda') return null;
@@ -2319,7 +2328,8 @@ app.get('/api/mi-app/historial', verifyToken, onlyGestionCompleta, async (req, r
       SELECT count(*) FILTER (WHERE entregado_en IS NULL)::int AS pendientes,
              count(*) FILTER (WHERE entregado_en IS NOT NULL)::int AS entregados
       FROM mi_app_historial WHERE usuario = ${req.user.username}`;
-    res.json({ items: filas, pendientes, entregados: hechos });
+    const estadoPdf = (r) => { const p = RE_PENDIENTE.exec(r || ''); return !r ? 'sin' : p ? (Date.now() - Number(p[1]) > PENDIENTE_VIGENCIA_MS ? 'error' : 'subiendo') : RE_ERROR.test(r) ? 'error' : 'listo'; };
+    res.json({ items: filas.map(({ ruta_doc, ...r }) => ({ ...r, pdf: estadoPdf(ruta_doc) })), pendientes, entregados: hechos });
   } catch (err) {
     manejarError(res, err, 'No se pudo cargar el historial.');
   }
@@ -2396,28 +2406,54 @@ app.get('/api/mi-app/no-oficio', verifyToken, onlyGestionCompleta, async (req, r
 });
 
 /* Registra la firma: Fecha de Firma + PDF (subida a Drive en segundo plano) */
+/* Firma: guarda oficio, fecha de firma y PDF en el HISTORIAL. El Minutario no
+   se toca hasta que la persona marca «Integrado» (ver /integrar más abajo). */
 app.post('/api/mi-app/firma', verifyToken, onlyGestionCompleta, upload.single('documento'), async (req, res) => {
   try {
-    await ESQUEMA_FIRMA_LISTO;
-    const { id, fecha_firma, historial_id } = req.body;
+    await ESQUEMA_FIRMA_LISTO; await HISTORIAL_LISTO;
+    const { id, fecha_firma } = req.body;
+    let historialId = parseInt(req.body.historial_id, 10) || null;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha_firma || '')) return res.status(400).json({ mensaje: 'Falta la fecha de firma.' });
     if (!req.file) return res.status(400).json({ mensaje: 'Falta el PDF.' });
-    const marca = marcaPendiente();
-    const [r] = await sql`UPDATE no_oficio SET fecha_firma = ${fecha_firma}, ruta_firma = ${marca}, updated_at = NOW()
-      WHERE id = ${id} RETURNING id, no_oficio, area_solicitante, solicitante`;
-    if (!r) return res.status(404).json({ mensaje: 'Ese No. de Oficio ya no existe.' });
-    if (historial_id) {
-      const entregarA = [r.solicitante, r.area_solicitante].filter(Boolean).join(' · ') || null;
-      await HISTORIAL_LISTO;
-      await sql`UPDATE mi_app_historial SET no_oficio_id = ${r.id}, no_oficio = ${r.no_oficio}, entregar_a = ${truncar(entregarA, 300)},
-        fecha_firma = ${fecha_firma} WHERE id = ${historial_id} AND usuario = ${req.user.username}`
-        .catch(e => console.warn('⚠️  Historial de Mi App:', e.message));
+    const [o] = await sql`SELECT id, no_oficio, area_solicitante, solicitante, asunto FROM no_oficio WHERE id = ${id}`;
+    if (!o) return res.status(404).json({ mensaje: 'Ese No. de Oficio ya no existe.' });
+    if (!historialId) {
+      const [n] = await sql`INSERT INTO mi_app_historial (usuario, tipo, archivo, asunto) VALUES (${req.user.username}, 'firma', ${truncar(req.file.originalname, 200)}, ${o.asunto}) RETURNING id`;
+      historialId = n.id;
     }
-    console.log(`✍️  Firma registrada por ${req.user.username}: No. de Oficio ${r.no_oficio} (${fecha_firma})`);
-    res.json({ ok: true, no_oficio: r.no_oficio });
-    encolarSubidaDoc({ id: r.id, slot: 'firma', file: req.file, marca, carpeta: AREA_CON_GESTION_COMPLETA });
+    const marca = marcaPendiente();
+    const entregarA = [o.solicitante, o.area_solicitante].filter(Boolean).join(' · ') || null;
+    const [h] = await sql`
+      UPDATE mi_app_historial SET no_oficio_id = ${o.id}, no_oficio = ${o.no_oficio}, entregar_a = ${truncar(entregarA, 300)},
+             fecha_firma = ${fecha_firma}, ruta_doc = ${marca}, integrado_en = NULL
+      WHERE id = ${historialId} AND usuario = ${req.user.username} RETURNING id`;
+    if (!h) return res.status(404).json({ mensaje: 'No encontré el registro en tu historial.' });
+    console.log(`✍️  Firma guardada (sin integrar) por ${req.user.username}: No. de Oficio ${o.no_oficio} (${fecha_firma})`);
+    res.json({ ok: true, no_oficio: o.no_oficio, historial_id: h.id });
+    encolarSubidaDoc({ id: h.id, slot: 'historial', file: req.file, marca, carpeta: AREA_CON_GESTION_COMPLETA });
   } catch (err) {
-    manejarError(res, err, 'No se pudo registrar la firma.');
+    manejarError(res, err, 'No se pudo guardar la firma.');
+  }
+});
+
+/* «Integrado»: ahora sí pasa al Minutario la Fecha de Firma y el PDF (Ver PDF firmado) */
+app.post('/api/mi-app/historial/:id/integrar', verifyToken, onlyGestionCompleta, async (req, res) => {
+  try {
+    await ESQUEMA_FIRMA_LISTO; await HISTORIAL_LISTO;
+    const [h] = await sql`SELECT * FROM mi_app_historial WHERE id = ${req.params.id} AND usuario = ${req.user.username}`;
+    if (!h) return res.status(404).json({ mensaje: 'No encontrado.' });
+    if (!h.no_oficio_id || !h.fecha_firma) return res.status(400).json({ mensaje: 'Primero registra la firma (oficio y fecha) desde Firma.' });
+    const p = RE_PENDIENTE.exec(h.ruta_doc || '');
+    if (p && Date.now() - Number(p[1]) < PENDIENTE_VIGENCIA_MS) return res.status(409).json({ mensaje: 'El PDF todavía se está subiendo. Intenta en unos segundos.' });
+    if (!h.ruta_doc || p || RE_ERROR.test(h.ruta_doc)) return res.status(409).json({ mensaje: 'El PDF no se pudo guardar. Vuelve a subirlo desde Firma.' });
+    const [o] = await sql`UPDATE no_oficio SET fecha_firma = ${h.fecha_firma}, ruta_firma = ${h.ruta_doc}, updated_at = NOW()
+      WHERE id = ${h.no_oficio_id} RETURNING no_oficio`;
+    if (!o) return res.status(404).json({ mensaje: 'Ese No. de Oficio ya no existe en el Minutario.' });
+    const [act] = await sql`UPDATE mi_app_historial SET integrado_en = NOW() WHERE id = ${h.id} RETURNING *`;
+    console.log(`✅  Integrado al Minutario por ${req.user.username}: No. de Oficio ${o.no_oficio}`);
+    res.json(act);
+  } catch (err) {
+    manejarError(res, err, 'No se pudo integrar al Minutario.');
   }
 });
 
