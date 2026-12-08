@@ -2059,8 +2059,8 @@ const ESQUEMA_FIRMA_LISTO = sql`ALTER TABLE no_oficio ADD COLUMN IF NOT EXISTS r
 const PROMPT_ANALISIS = `Eres un corrector de estilo profesional y asistente de una oficina de gobierno en México. Te doy un documento (normalmente un oficio, circular o tarjeta informativa; puede ser otro tipo). Léelo COMPLETO, página por página, y devuelve SOLO este JSON:
 
 {
-  "resumen": "resumen completo en 1 o 2 párrafos (4 a 8 líneas): qué tipo de documento es, quién lo envía, a quién, qué pide o informa, con qué fundamento, qué anexa y para cuándo",
-  "puntos": ["cada punto importante del contenido, uno por elemento: peticiones, instrucciones, datos, montos, fechas, plazos, anexos, compromisos. Frases completas y concretas. Entre 3 y 10 puntos"],
+  "resumen": "UN resumen corto, de 1 o 2 frases (máximo 35 palabras), para explicarlo en voz alta al pasarlo a firma: a quién va y qué pide o informa, en lenguaje sencillo. NO reescribas el documento, NO enumeres sus partes ni copies párrafos. Ej.: 'Pide a Recursos Materiales los resguardos de los bienes del DIF para el contrato de comodato.'",
+  "puntos": [],
   "tipo": "oficio | circular | tarjeta informativa | otro",
   "folio": "el folio completo de la línea 'Oficio No.' del encabezado, tal como viene impreso (ej. 'SEBISO/CA/INF/3059/2026'), o cadena vacía",
   "consecutivo": "solo los dígitos del número que va justo antes del año en ese folio (en 'SEBISO/CA/INF/3059/2026' es '3059'), o cadena vacía",
