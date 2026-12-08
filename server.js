@@ -2420,20 +2420,27 @@ app.post('/api/mi-app/firma', verifyToken, onlyGestionCompleta, upload.single('d
     let historialId = parseInt(req.body.historial_id, 10) || null;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha_firma || '')) return res.status(400).json({ mensaje: 'Falta la fecha de firma.' });
     if (!req.file) return res.status(400).json({ mensaje: 'Falta el PDF.' });
-    const [o] = await sql`SELECT id, no_oficio, area_solicitante, solicitante, asunto FROM no_oficio WHERE id = ${id}`;
-    if (!o) return res.status(404).json({ mensaje: 'Ese No. de Oficio ya no existe.' });
+    // Sin No. de Oficio (id vacío o 0): documento propio, se queda SOLO en el historial
+    const sinOficio = !parseInt(id, 10);
+    let o = { id: null, no_oficio: null, solicitante: null, area_solicitante: null, asunto: null };
+    if (!sinOficio) {
+      [o] = await sql`SELECT id, no_oficio, area_solicitante, solicitante, asunto FROM no_oficio WHERE id = ${id}`;
+      if (!o) return res.status(404).json({ mensaje: 'Ese No. de Oficio ya no existe.' });
+    }
     if (!historialId) {
       const [n] = await sql`INSERT INTO mi_app_historial (usuario, tipo, archivo, asunto) VALUES (${req.user.username}, 'firma', ${truncar(req.file.originalname, 200)}, ${o.asunto}) RETURNING id`;
       historialId = n.id;
     }
     const marca = marcaPendiente();
-    const entregarA = [o.solicitante, o.area_solicitante].filter(Boolean).join(' · ') || null;
+    const entregarA = sinOficio
+      ? (await sql`SELECT entregar_a, remitente FROM mi_app_historial WHERE id = ${historialId}`.then(([x]) => x?.entregar_a || x?.remitente || null))
+      : ([o.solicitante, o.area_solicitante].filter(Boolean).join(' · ') || null);
     const [h] = await sql`
       UPDATE mi_app_historial SET no_oficio_id = ${o.id}, no_oficio = ${o.no_oficio}, entregar_a = ${truncar(entregarA, 300)},
              fecha_firma = ${fecha_firma}, ruta_doc = ${marca}, integrado_en = NULL
       WHERE id = ${historialId} AND usuario = ${req.user.username} RETURNING id`;
     if (!h) return res.status(404).json({ mensaje: 'No encontré el registro en tu historial.' });
-    console.log(`✍️  Firma guardada (sin integrar) por ${req.user.username}: No. de Oficio ${o.no_oficio} (${fecha_firma})`);
+    console.log(`✍️  Firma guardada por ${req.user.username}: ${sinOficio ? "sin No. de Oficio (solo historial)" : "No. de Oficio " + o.no_oficio + " (sin integrar)"} (${fecha_firma})`);
     res.json({ ok: true, no_oficio: o.no_oficio, historial_id: h.id });
     encolarSubidaDoc({ id: h.id, slot: 'historial', file: req.file, marca, carpeta: AREA_CON_GESTION_COMPLETA });
   } catch (err) {
