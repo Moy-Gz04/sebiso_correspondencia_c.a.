@@ -2149,7 +2149,7 @@ async function analizarDocumentoConIA(base64, mimeType) {
         modelo, revisionCompleta: completo,
         resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha),
         remitente: s(p.remitente), destinatario: s(p.destinatario), asunto: s(p.asunto),
-        f_sello: /^d{4}-d{2}-d{2}$/.test(s(p.f_sello)) ? s(p.f_sello) : '',
+        f_sello: /^\d{4}-\d{2}-\d{2}$/.test(s(p.f_sello)) ? s(p.f_sello) : '',
         dependencia: s(p.dependencia).slice(0, 120), descripcion_breve: s(p.descripcion_breve).slice(0, 600),
         puntos: (Array.isArray(p.puntos) ? p.puntos : []).map(s).filter(Boolean).slice(0, 12),
         evento: normalizarEvento(p.evento),
