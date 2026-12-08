@@ -2068,6 +2068,8 @@ const PROMPT_ANALISIS = `Eres un corrector de estilo profesional y asistente de 
   "remitente": "nombre y cargo de quien firma, o cadena vacía",
   "destinatario": "nombre y cargo de a quién va dirigido, o cadena vacía",
   "asunto": "el asunto en una frase corta de 4 a 10 palabras, como se anotaría en un libro de registro",
+  "urgencia": "rapida | normal. 'rapida' si el documento requiere firma y atención pronta: tiene un plazo o fecha límite dentro de 5 días hábiles o ya vencido (cuenta desde HOY), responde a una auditoría, al Órgano Interno de Control, a un requerimiento judicial o de una autoridad superior, o dice 'urgente', 'a la brevedad', 'de inmediato', 'improrrogable' o advierte sanciones. Si nada de eso aplica, 'normal'",
+  "urgencia_motivo": "en una frase corta, por qué (ej. 'Vence el 10 de diciembre' o 'Responde a observación de auditoría' o 'Informativo, sin plazo')",
   "f_sello": "fecha del sello de recibido si hay uno visible, en formato YYYY-MM-DD, o cadena vacía",
   "dependencia": "la institución de la que proviene seguida del área o dirección de quien firma, separadas por coma (el área sale del cargo del firmante: 'Director de Gestión Institucional' → 'Dirección de Gestión Institucional'). Ej.: 'SEBISO, Secretaría de Bienestar e Inclusión Social'. Máximo 110 caracteres: usa siglas si no cabe",
   "descripcion_breve": "resumen breve del asunto en 2 o 3 líneas (máximo 300 caracteres), con los datos clave (qué envía o pide, cifras, municipios, programa)",
@@ -2143,7 +2145,7 @@ async function analizarDocumentoConIA(base64, mimeType) {
       const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${key}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
         body: JSON.stringify({
-          contents: [{ parts: [{ text: PROMPT_ANALISIS }, { inline_data: { mime_type: mimeType, data: base64 } }] }],
+          contents: [{ parts: [{ text: PROMPT_ANALISIS + '\n\nHOY es ' + new Date().toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + '.' }, { inline_data: { mime_type: mimeType, data: base64 } }] }],
           generationConfig: { maxOutputTokens: 16384, temperature: 0.2, responseMimeType: 'application/json' },
         }),
       });
@@ -2160,6 +2162,7 @@ async function analizarDocumentoConIA(base64, mimeType) {
         modelo, revisionCompleta: completo,
         resumen: s(p.resumen), tipo: s(p.tipo), folio: s(p.folio), fecha: s(p.fecha),
         remitente: s(p.remitente), destinatario: s(p.destinatario), asunto: s(p.asunto),
+        urgencia: /r[aá]pida|urgente/i.test(s(p.urgencia)) ? 'rapida' : 'normal', urgencia_motivo: s(p.urgencia_motivo).slice(0, 200),
         f_sello: /^\d{4}-\d{2}-\d{2}$/.test(s(p.f_sello)) ? s(p.f_sello) : '',
         dependencia: s(p.dependencia).slice(0, 120), descripcion_breve: s(p.descripcion_breve).slice(0, 600),
         puntos: (Array.isArray(p.puntos) ? p.puntos : []).map(s).filter(Boolean).slice(0, 12),
@@ -2302,7 +2305,7 @@ const HISTORIAL_LISTO = sql`
     entregado_en  TIMESTAMPTZ,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`
-  .then(() => sql`ALTER TABLE mi_app_historial ADD COLUMN IF NOT EXISTS ruta_doc TEXT, ADD COLUMN IF NOT EXISTS integrado_en TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS resumen TEXT, ADD COLUMN IF NOT EXISTS destinatario VARCHAR(300), ADD COLUMN IF NOT EXISTS fecha_doc DATE, ADD COLUMN IF NOT EXISTS correcciones JSONB`)
+  .then(() => sql`ALTER TABLE mi_app_historial ADD COLUMN IF NOT EXISTS ruta_doc TEXT, ADD COLUMN IF NOT EXISTS integrado_en TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS resumen TEXT, ADD COLUMN IF NOT EXISTS destinatario VARCHAR(300), ADD COLUMN IF NOT EXISTS fecha_doc DATE, ADD COLUMN IF NOT EXISTS correcciones JSONB, ADD COLUMN IF NOT EXISTS urgencia VARCHAR(10), ADD COLUMN IF NOT EXISTS urgencia_motivo VARCHAR(200)`)
   .catch(err => console.error('⚠️  No se pudo asegurar la tabla mi_app_historial:', err.message));
 
 async function guardarEnHistorial(usuario, tipo, archivo, a) {
@@ -2310,11 +2313,11 @@ async function guardarEnHistorial(usuario, tipo, archivo, a) {
   try {
     await HISTORIAL_LISTO;
     const [h] = await sql`
-      INSERT INTO mi_app_historial (usuario, tipo, archivo, folio, asunto, remitente, errores, resumen, destinatario, fecha_doc, correcciones)
+      INSERT INTO mi_app_historial (usuario, tipo, archivo, folio, asunto, remitente, errores, resumen, destinatario, fecha_doc, correcciones, urgencia, urgencia_motivo)
       VALUES (${usuario}, ${tipo === 'rubrica' ? 'rubrica' : 'firma'}, ${truncar(archivo, 200) || null}, ${truncar(a.folio, 400) || null},
               ${a.asunto || a.resumen?.slice(0, 200) || null}, ${truncar(a.remitente, 300) || null}, ${a.errores?.length || 0},
               ${a.resumen || null}, ${truncar(a.destinatario, 300) || null}, ${/^\d{4}-\d{2}-\d{2}$/.test(a.fecha || '') ? a.fecha : null},
-              ${JSON.stringify(a.errores || [])}::jsonb)
+              ${JSON.stringify(a.errores || [])}::jsonb, ${a.urgencia || null}, ${a.urgencia_motivo || null})
       RETURNING id`;
     return h.id;
   } catch (err) {
@@ -2393,6 +2396,7 @@ app.post('/api/mi-app/analizar', verifyToken, onlyGestionCompleta, upload.single
         if (reId) {
           await HISTORIAL_LISTO;
           const [act] = await sql`UPDATE mi_app_historial SET correcciones = ${JSON.stringify(analisis.errores || [])}::jsonb,
+                 urgencia = ${analisis.urgencia || null}, urgencia_motivo = ${analisis.urgencia_motivo || null},
                  errores = ${analisis.errores?.length || 0}, resumen = COALESCE(${analisis.resumen || null}, resumen),
                  destinatario = COALESCE(destinatario, ${truncar(analisis.destinatario, 300) || null}),
                  fecha_doc = COALESCE(fecha_doc, ${/^\d{4}-\d{2}-\d{2}$/.test(analisis.fecha || '') ? analisis.fecha : null})
