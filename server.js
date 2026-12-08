@@ -2300,7 +2300,7 @@ const HISTORIAL_LISTO = sql`
     entregado_en  TIMESTAMPTZ,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`
-  .then(() => sql`ALTER TABLE mi_app_historial ADD COLUMN IF NOT EXISTS ruta_doc TEXT, ADD COLUMN IF NOT EXISTS integrado_en TIMESTAMPTZ`)
+  .then(() => sql`ALTER TABLE mi_app_historial ADD COLUMN IF NOT EXISTS ruta_doc TEXT, ADD COLUMN IF NOT EXISTS integrado_en TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS resumen TEXT, ADD COLUMN IF NOT EXISTS destinatario VARCHAR(300), ADD COLUMN IF NOT EXISTS fecha_doc DATE`)
   .catch(err => console.error('⚠️  No se pudo asegurar la tabla mi_app_historial:', err.message));
 
 async function guardarEnHistorial(usuario, tipo, archivo, a) {
@@ -2308,9 +2308,10 @@ async function guardarEnHistorial(usuario, tipo, archivo, a) {
   try {
     await HISTORIAL_LISTO;
     const [h] = await sql`
-      INSERT INTO mi_app_historial (usuario, tipo, archivo, folio, asunto, remitente, errores)
+      INSERT INTO mi_app_historial (usuario, tipo, archivo, folio, asunto, remitente, errores, resumen, destinatario, fecha_doc)
       VALUES (${usuario}, ${tipo === 'rubrica' ? 'rubrica' : 'firma'}, ${truncar(archivo, 200) || null}, ${truncar(a.folio, 400) || null},
-              ${a.asunto || a.resumen?.slice(0, 200) || null}, ${truncar(a.remitente, 300) || null}, ${a.errores?.length || 0})
+              ${a.asunto || a.resumen?.slice(0, 200) || null}, ${truncar(a.remitente, 300) || null}, ${a.errores?.length || 0},
+              ${a.resumen || null}, ${truncar(a.destinatario, 300) || null}, ${/^d{4}-d{2}-d{2}$/.test(a.fecha || '') ? a.fecha : null})
       RETURNING id`;
     return h.id;
   } catch (err) {
