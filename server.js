@@ -2387,7 +2387,20 @@ app.post('/api/mi-app/analizar', verifyToken, onlyGestionCompleta, upload.single
       try {
         const analisis = await analizarDocumentoConIA(base64, mime);
         const candidatos = await buscarNoOficioParaFirma(analisis);
-        const historial_id = await guardarEnHistorial(username, tipo, archivo, analisis);
+        // «Subir de nuevo» desde el detalle del Historial: se actualiza ESA tarjeta (no se crea otra)
+        const reId = parseInt(req.body?.historial_id, 10) || null;
+        let historial_id = null;
+        if (reId) {
+          await HISTORIAL_LISTO;
+          const [act] = await sql`UPDATE mi_app_historial SET correcciones = ${JSON.stringify(analisis.errores || [])}::jsonb,
+                 errores = ${analisis.errores?.length || 0}, resumen = COALESCE(${analisis.resumen || null}, resumen),
+                 destinatario = COALESCE(destinatario, ${truncar(analisis.destinatario, 300) || null}),
+                 fecha_doc = COALESCE(fecha_doc, ${/^\d{4}-\d{2}-\d{2}$/.test(analisis.fecha || '') ? analisis.fecha : null})
+            WHERE id = ${reId} AND usuario = ${username} RETURNING id`;
+          historial_id = act?.id || null;
+        } else {
+          historial_id = await guardarEnHistorial(username, tipo, archivo, analisis);
+        }
         Object.assign(trabajo, { estado: 'listo', resultado: { analisis, candidatos, historial_id } });
       } catch (err) {
         console.error('⚠️  Análisis de Mi App falló:', err.message);
