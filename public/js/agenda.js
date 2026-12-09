@@ -297,7 +297,8 @@ function abrirDetalle(e) {
       ${e.creado_por ? `<p class="ag-det-autor">Registrado por ${esc(e.creado_por)}</p>` : ''}
     </div>
     <div class="ag-v-pie">
-      <button type="button" class="ag-btn izq" id="ag-ics"><i class="ti ti-calendar-down"></i> Agregar a mi calendario</button>
+      <button type="button" class="ag-btn" id="ag-ics"><i class="ti ti-calendar-down"></i> Agregar a mi calendario</button>
+      <button type="button" class="ag-btn izq" id="ag-img"><i class="ti ti-photo-down"></i> Guardar imagen</button>
       ${esSala
         ? `<button type="button" class="ag-btn oro" onclick="location.href='/salas'"><i class="ti ti-door"></i> Abrir Salas</button>`
         : `<button type="button" class="ag-btn peligro" id="ag-borrar"><i class="ti ti-trash"></i> Eliminar</button>
@@ -305,6 +306,13 @@ function abrirDetalle(e) {
     </div>`;
   caja.querySelector('[data-cerrar]').onclick = () => cerrarVentana('ag-v-det');
   document.getElementById('ag-ics').onclick = () => descargarIcs(e);
+  const bImg = document.getElementById('ag-img');
+  bImg.onclick = async () => {
+    bImg.disabled = true;
+    try { await guardarImagen(e); }
+    catch (err) { window.alert('No se pudo crear la imagen: ' + err.message); }
+    finally { if (bImg.isConnected) bImg.disabled = false; }
+  };
   if (!esSala) {
     document.getElementById('ag-editar').onclick = () => { cerrarVentana('ag-v-det'); setTimeout(() => abrirFormulario(e), 190); };
     const borrar = document.getElementById('ag-borrar');
@@ -400,6 +408,133 @@ function descargarIcs(e) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
   a.download = `${e.titulo.slice(0, 50).replace(/[^\w\sáéíóúñÁÉÍÓÚÑ-]/g, '').trim() || 'evento'}.ics`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ── Imagen del evento (PNG) para mandarla por WhatsApp ──
+   Se dibuja en un canvas con el estilo de la ventana de detalle. En celular
+   abre «Compartir» (Guardar imagen → galería, o directo a WhatsApp); en
+   computadora se descarga el PNG. */
+function glifo(clase) {
+  const i = document.createElement('i');
+  i.className = 'ti ' + clase;
+  i.style.cssText = 'position:absolute;left:-9999px';
+  document.body.appendChild(i);
+  const c = getComputedStyle(i, '::before').content.replace(/^["']|["']$/g, '');
+  i.remove();
+  return c && c !== 'none' ? c : '';
+}
+function partirTexto(ctx, texto, ancho) {
+  const lineas = [];
+  String(texto).split(/\n/).forEach(parrafo => {
+    let linea = '';
+    parrafo.split(/\s+/).filter(Boolean).forEach(pal => {
+      const prueba = linea ? linea + ' ' + pal : pal;
+      if (linea && ctx.measureText(prueba).width > ancho) { lineas.push(linea); linea = pal; }
+      else linea = prueba;
+    });
+    lineas.push(linea);
+  });
+  return lineas;
+}
+function rectRedondo(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+async function guardarImagen(e) {
+  const t = TIPOS[e.categoria] || TIPOS.reunion;
+  const color = getComputedStyle(document.documentElement).getPropertyValue('--ag-' + (TIPOS[e.categoria] ? e.categoria : 'reunion')).trim() || '#5F2132';
+  await Promise.all(['800 27px Montserrat', '500 16px Montserrat', '500 14px Montserrat', '700 13px Montserrat', '20px tabler-icons']
+    .map(f => document.fonts.load(f).catch(() => {})));
+
+  const W = 540, P = 34, ANCHO = W - P * 2, ESC = 2;
+  const medir = document.createElement('canvas').getContext('2d');
+  const filas = [
+    ['ti-calendar', fechaLarga(e.fecha).replace(/^./, m => m.toUpperCase())],
+    ['ti-clock', rangoHoras(e)],
+    e.lugar ? ['ti-map-pin', e.lugar] : null,
+    e.no_oficio ? ['ti-file-text', 'Oficio ' + e.no_oficio] : null,
+  ].filter(Boolean);
+  const esSala = e.origen === 'sala';
+  const desc = e.descripcion && (!esSala || e.titulo.endsWith('…'))
+    ? e.descripcion.split(/\n/).filter(l => !/^\s*archivo\s*:/i.test(l)).join('\n').trim() : '';
+
+  medir.font = '800 27px Montserrat';
+  const lTitulo = partirTexto(medir, e.titulo, ANCHO);
+  medir.font = '500 16px Montserrat';
+  const lFilas = filas.map(([, txt]) => partirTexto(medir, txt, ANCHO - 34));
+  medir.font = '500 14px Montserrat';
+  const lDesc = desc ? partirTexto(medir, desc, ANCHO - 36) : [];
+
+  let H = 8 + 30;                                  // franja de color + margen
+  H += 30 + 18;                                    // etiqueta
+  H += lTitulo.length * 34 + 22;                   // título
+  H += 1 + 22;                                     // línea
+  lFilas.forEach(l => { H += l.length * 23 + 14; });
+  if (lDesc.length) H += 8 + lDesc.length * 22 + 36;
+  H += 24 + 44;                                    // pie
+
+  const cv = document.createElement('canvas');
+  cv.width = W * ESC; cv.height = H * ESC;
+  const ctx = cv.getContext('2d');
+  ctx.scale(ESC, ESC);
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = color; ctx.fillRect(0, 0, W, 8);
+
+  let y = 38;
+  const ico = glifo(t.icono);
+  ctx.font = '700 13px Montserrat';
+  const anchoEtq = ctx.measureText(t.nombre).width + (ico ? 46 : 26);
+  ctx.save(); ctx.globalAlpha = .11; ctx.fillStyle = color; rectRedondo(ctx, P, y, anchoEtq, 30, 15); ctx.fill(); ctx.restore();
+  ctx.fillStyle = color;
+  let x = P + 13;
+  if (ico) { ctx.font = '15px tabler-icons'; ctx.fillText(ico, x, y + 7.5); x += 20; }
+  ctx.font = '700 13px Montserrat'; ctx.fillText(t.nombre, x, y + 8.5);
+  y += 30 + 18;
+
+  ctx.fillStyle = '#3D1420'; ctx.font = '800 27px Montserrat';
+  lTitulo.forEach(l => { ctx.fillText(l, P, y); y += 34; });
+  y += 22;
+  ctx.fillStyle = '#F1E7DA'; ctx.fillRect(P, y, ANCHO, 1); y += 1 + 22;
+
+  filas.forEach(([clase], i) => {
+    const g = glifo(clase);
+    if (g) { ctx.fillStyle = '#A9824C'; ctx.font = '20px tabler-icons'; ctx.fillText(g, P, y + 0.5); }
+    ctx.fillStyle = '#3D1420'; ctx.font = '500 16px Montserrat';
+    lFilas[i].forEach(l => { ctx.fillText(l, P + 34, y + 2); y += 23; });
+    y += 14;
+  });
+
+  if (lDesc.length) {
+    y += 8;
+    const alto = lDesc.length * 22 + 36;
+    ctx.fillStyle = '#FAF5EE'; rectRedondo(ctx, P, y, ANCHO, alto, 14); ctx.fill();
+    ctx.fillStyle = '#6B5A60'; ctx.font = '500 14px Montserrat';
+    let yy = y + 18;
+    lDesc.forEach(l => { ctx.fillText(l, P + 18, yy); yy += 22; });
+    y += alto;
+  }
+
+  y += 24;
+  ctx.fillStyle = '#F1E7DA'; ctx.fillRect(0, y, W, 1);
+  ctx.fillStyle = '#FDFBF8'; ctx.fillRect(0, y + 1, W, H - y - 1);
+  ctx.fillStyle = '#7C5D31'; ctx.font = '700 11.5px Montserrat';
+  ctx.fillText('AGENDA · COORDINACIÓN ADMINISTRATIVA · SEBISO', P, y + 16);
+
+  const blob = await new Promise((ok, mal) => cv.toBlob(b => b ? ok(b) : mal(new Error('canvas vacío')), 'image/png'));
+  const nombre = `${e.fecha} ${e.titulo.slice(0, 50).replace(/[^\w\sáéíóúñÁÉÍÓÚÑ-]/g, '').trim() || 'evento'}.png`;
+  const archivo = new File([blob], nombre, { type: 'image/png' });
+  const celular = window.matchMedia('(pointer: coarse)').matches;
+  if (celular && navigator.canShare?.({ files: [archivo] })) {
+    try { await navigator.share({ files: [archivo] }); return; }
+    catch (err) { if (err.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nombre;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
