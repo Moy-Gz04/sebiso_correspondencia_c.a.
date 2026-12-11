@@ -1778,6 +1778,11 @@ async function geminiJSON(prompt) {
   }
   return null;
 }
+/* Reglas fijas del turno (texto ya normalizado: sin acentos, puntos → espacios).
+   Todo lo de SICI (también «S.I.C.I.») es de Archivo (Archivo-Transparencia). */
+const REGLAS_AREA_FIJAS = [
+  { re: /\bs ?i ?c ?i\b/, area: 'Archivo', razon: 'Todo lo relacionado con SICI se turna a Archivo (Archivo-Transparencia).' },
+];
 async function sugerirTurnoDeTexto(datos) {
   const filas = await historialTurnos();
   const parecidos = oficiosParecidos(datos, filas);
@@ -1809,12 +1814,20 @@ Asunto: ${datos.descripcion || '—'}
 
 PALABRAS DECISIVAS (en el historial casi siempre se turnan a la misma área; pesan MÁS que el tema general — p. ej. si el oficio trata del PTCI o Acciones de Mejora va a Seguimiento de Auditorías aunque mencione TIC):
 ${pistas.map(p => `- "${p.w}" → ${p.area} (${p.c} de ${p.n})`).join("\n") || "(ninguna)"}
+REGLA FIJA: todo lo relacionado con SICI va SIEMPRE a Archivo (Archivo-Transparencia).
 
 OFICIOS PARECIDOS DEL HISTORIAL:
 ${ejemplos || '(no hay parecidos; decide por el asunto)'}
 
 Devuelve SOLO JSON: {"area":"...","instruccion":"...","confianza":"alta|media|baja","razon":"1-2 líneas explicando en qué te basaste","alternativa":"otra área posible o cadena vacía"}`);
   if (ia && areas.includes(ia.area)) sugerencia = { ...sugerencia, ...ia };
+
+  // Reglas fijas: mandan sobre el historial y la IA
+  const todoTxt = normTxt(`${datos.descripcion} ${datos.remitente} ${datos.dependencia} ${datos.asunto || ''}`);
+  for (const r of REGLAS_AREA_FIJAS) if (r.re.test(todoTxt) && sugerencia.area !== r.area) {
+    sugerencia = { ...sugerencia, alternativa: sugerencia.area || '', area: r.area, confianza: 'alta', razon: r.razon };
+    break;
+  }
 
   return { sugerencia, parecidos };
 }
