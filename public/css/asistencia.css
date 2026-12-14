@@ -115,6 +115,8 @@
   transition: background .15s, border-color .15s;
 }
 .as-btn-mini:hover { background: var(--guinda-claro); border-color: var(--guinda); }
+.as-btn-mini.excel { color: #1D6F42; }
+.as-btn-mini.excel:hover { background: #E8F3EC; border-color: #1D6F42; }
 .as-btn-mini.peligro { color: var(--rojo-elim); }
 .as-btn-mini.peligro:hover { background: #fdecea; border-color: var(--rojo-elim); }
 

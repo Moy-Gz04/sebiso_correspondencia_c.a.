@@ -16,6 +16,8 @@
    Solo lo ven los usuarios de USUARIOS_ASISTENCIA.
    ═══════════════════════════════════════════════════ */
 import PDFDocument from 'pdfkit';
+import JSZip from 'jszip';
+import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -73,6 +75,7 @@ function nombreArchivo(q, seccion) {
     ? `LICENCIAS DE LA ${quin} DE LA SEBISO.pdf`
     : `RI REGISTRO DE INCIDENCIAS DE LA ${quin} DE LA SEBISO.pdf`;
 }
+const aXlsx = archivo => archivo.replace(/\.pdf$/i, '.xlsx');
 
 /* ── Fechas en texto, como se escriben en el RI ──
    1 día      → «20 DE NOVIEMBRE»
@@ -154,6 +157,8 @@ export function registrarAsistencia(app, { sql, verifyToken, manejarError }) {
       usuario_id INTEGER,
       generado   TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`;
+    /* El mismo RI en Excel (formato de la plantilla de la Oficialía Mayor). */
+    await sql`ALTER TABLE asis_pdfs ADD COLUMN IF NOT EXISTS xlsx BYTEA`;
   })().catch(err => console.error('⚠️  No se pudo preparar Control de Asistencia:', err.message));
 
   function soloAsistencia(req, res, next) {
@@ -370,15 +375,15 @@ export function registrarAsistencia(app, { sql, verifyToken, manejarError }) {
       if (!parseQuincena(q)) return res.status(400).json({ mensaje: 'Quincena inválida.' });
       const { renglones } = await renglonesRI(q, seccion);
       if (!renglones.length) return res.status(404).json({ mensaje: 'No hay incidencias para reportar en esa quincena.' });
-      const pdf = await generarPDF(q, seccion, renglones);
+      const [pdf, xlsx] = await Promise.all([generarPDF(q, seccion, renglones), generarXLSX(q, seccion, renglones)]);
       if (seccion === 'ri') {
         await sql`INSERT INTO asis_ri_generados (quincena, registros, usuario_id) VALUES (${q}, ${renglones.length}, ${req.user.id})
                   ON CONFLICT (quincena) DO UPDATE SET generado = NOW(), registros = EXCLUDED.registros, usuario_id = EXCLUDED.usuario_id`;
       }
       const archivo = nombreArchivo(q, seccion);
       const [guardado] = await sql`
-        INSERT INTO asis_pdfs (quincena, seccion, archivo, registros, tamano, pdf, usuario_id)
-        VALUES (${q}, ${seccion}, ${archivo}, ${renglones.length}, ${pdf.length}, ${pdf}, ${req.user.id})
+        INSERT INTO asis_pdfs (quincena, seccion, archivo, registros, tamano, pdf, xlsx, usuario_id)
+        VALUES (${q}, ${seccion}, ${archivo}, ${renglones.length}, ${pdf.length}, ${pdf}, ${xlsx}, ${req.user.id})
         RETURNING id`;
       res.set('X-Pdf-Id', String(guardado.id));
       res.set('Content-Type', 'application/pdf');
@@ -408,6 +413,27 @@ export function registrarAsistencia(app, { sql, verifyToken, manejarError }) {
       res.set('Cache-Control', 'no-store');
       res.send(Buffer.from(f.pdf));
     } catch (err) { manejarError(res, err, 'No se pudo abrir el PDF.'); }
+  });
+
+  /* El Excel del mismo RI. Los PDF guardados antes de existir el Excel lo
+     arman en ese momento con los datos de su quincena y lo dejan guardado. */
+  app.get('/api/asistencia/pdfs/:id/xlsx', guard, async (req, res) => {
+    try {
+      const [f] = await sql`SELECT id, quincena, seccion, archivo, xlsx FROM asis_pdfs WHERE id = ${+req.params.id}`;
+      if (!f) return res.status(404).json({ mensaje: 'Ese registro ya no existe.' });
+      let xlsx = f.xlsx ? Buffer.from(f.xlsx) : null;
+      if (!xlsx) {
+        const { renglones } = await renglonesRI(f.quincena, f.seccion);
+        if (!renglones.length) return res.status(404).json({ mensaje: 'Esa quincena ya no tiene incidencias para el Excel.' });
+        xlsx = await generarXLSX(f.quincena, f.seccion, renglones);
+        await sql`UPDATE asis_pdfs SET xlsx = ${xlsx} WHERE id = ${f.id}`;
+      }
+      const archivo = aXlsx(f.archivo);
+      res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.set('Content-Disposition', `attachment; filename="${archivo.normalize('NFD').replace(/[̀-ͯ]/g, '')}"; filename*=UTF-8''${encodeURIComponent(archivo)}`);
+      res.set('Cache-Control', 'no-store');
+      res.send(xlsx);
+    } catch (err) { manejarError(res, err, 'No se pudo generar el Excel.'); }
   });
 
   /* Borrar un PDF. Si era el último RI de esa quincena, la quincena deja de
@@ -501,4 +527,91 @@ function generarPDF(quincena, seccion, renglones) {
     }
     doc.end();
   });
+}
+
+/* ═══════════════════════════════════════════════════
+   EXCEL — se llena la plantilla original de la Oficialía Mayor
+   (assets/asistencia/plantilla-ri.xlsx: logos, encabezado, firmas).
+   Plantilla: encabezados en la fila 8, datos 9–12, firmas en 14–15.
+   Los renglones van desde la fila 9 y las firmas (texto + líneas) se
+   recorren hacia abajo según cuántos haya.
+   ═══════════════════════════════════════════════════ */
+const xmlEsc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+export async function generarXLSX(quincena, seccion, renglones) {
+  const zip = await JSZip.loadAsync(await fs.readFile(path.join(DIR_ASSETS, 'plantilla-ri.xlsx')));
+  const leer = f => zip.file(f).async('string');
+  const n = renglones.length;
+  const delta = n - 4;                 // la plantilla trae 4 filas de datos (9–12)
+  const filaFirma = 14 + delta;        // «COORDINADORA ADMINISTRATIVA … DIRECTORA …»
+  const ultima = filaFirma + 1;
+  const p = parseQuincena(quincena);
+  const hoja = `REP ${seccion === 'lic' ? 'LIC' : 'INC'} ${p.mitad === 1 ? '1RA' : '2DA'} QUIN ${MESES[p.mes - 1]} ${p.anio}`.slice(0, 31);
+
+  /* Estilo de datos: el de la plantilla (Montserrat 10, centrado) + bordes */
+  let estilos = await leer('xl/styles.xml');
+  const nXf = +/<cellXfs count="(\d+)"/.exec(estilos)[1];
+  estilos = estilos
+    .replace(/<cellXfs count="\d+">/, `<cellXfs count="${nXf + 1}">`)
+    .replace('</cellXfs>', '<xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf></cellXfs>');
+  zip.file('xl/styles.xml', estilos);
+  const S_DATO = nXf, S_ETIQ = 7, S_FIRMA = 10;
+
+  /* Textos fijos: en Licencias cambian título y columna */
+  if (seccion === 'lic') {
+    const ss = (await leer('xl/sharedStrings.xml'))
+      .replace('REGISTRO DE INCIDENCIAS </t>', 'REGISTRO DE LICENCIAS</t>')
+      .replace('TIPO DE INCIDENCIAS </t>', 'TIPO DE LICENCIA</t>');
+    zip.file('xl/sharedStrings.xml', ss);
+  }
+
+  const txt = (ref, v, s) => `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+  const num = (ref, v, s) => /^\d{1,15}$/.test(v) ? `<c r="${ref}" s="${s}"><v>${v}</v></c>` : txt(ref, v, s);
+
+  let ws = await leer('xl/worksheets/sheet1.xml');
+  const m = /<sheetData>([\s\S]*)<\/sheetData>/.exec(ws);
+  const filasPlantilla = {};
+  for (const r of m[1].matchAll(/<row r="(\d+)"[^>]*?(?:\/>|[^/]>[\s\S]*?<\/row>)/g)) filasPlantilla[+r[1]] = r[0];
+
+  const filas = [];
+  for (let r = 1; r <= 8; r++) {
+    let f = filasPlantilla[r];
+    if (r === 7) f = `<row r="7" spans="1:5" ht="16.5" customHeight="1">${txt('E7', etiquetaQuincena(quincena), S_ETIQ)}</row>`;
+    filas.push(f);
+  }
+  renglones.forEach((d, i) => {
+    const r = 9 + i;
+    const alto = Math.max(d.nombre.length / 40, d.fecha.length / 30, 1) > 1 ? ' ht="30" customHeight="1"' : '';
+    filas.push(`<row r="${r}" spans="1:5"${alto}>` +
+      num(`A${r}`, d.num, S_DATO) + txt(`B${r}`, d.rfc, S_DATO) + txt(`C${r}`, d.nombre, S_DATO) +
+      txt(`D${r}`, d.tipo, S_DATO) + txt(`E${r}`, d.fecha, S_DATO) + '</row>');
+  });
+  filas.push(`<row r="${filaFirma - 1}" spans="1:5" ht="24" customHeight="1"/>`);
+  // Firmas: mismos textos compartidos (8 = espacio, 9 = cargos) en su nueva fila
+  [[filaFirma, 8], [ultima, 9]].forEach(([r, si]) => filas.push(
+    `<row r="${r}" spans="1:5"><c r="A${r}" s="${S_FIRMA}" t="s"><v>${si}</v></c>` +
+    ['B', 'C', 'D', 'E'].map(c => `<c r="${c}${r}" s="${S_FIRMA}"/>`).join('') + '</row>'));
+  const xmlFilas = filas.join('');
+
+  ws = ws
+    .replace(m[0], `<sheetData>${xmlFilas}</sheetData>`)
+    .replace(/<dimension ref="[^"]*"\/>/, `<dimension ref="A1:E${ultima}"/>`)
+    .replace('<mergeCell ref="A14:E14"/>', `<mergeCell ref="A${filaFirma}:E${filaFirma}"/>`)
+    .replace('<mergeCell ref="A15:E15"/>', `<mergeCell ref="A${ultima}:E${ultima}"/>`)
+    .replace(/<selection [^>]*\/>/, '<selection activeCell="A9" sqref="A9"/>');
+  zip.file('xl/worksheets/sheet1.xml', ws);
+
+  /* Líneas de firma (ancladas en la fila 14 de la plantilla) */
+  const dib = (await leer('xl/drawings/drawing1.xml'))
+    .replace(/<xdr:row>13<\/xdr:row>/g, `<xdr:row>${13 + delta}</xdr:row>`);
+  zip.file('xl/drawings/drawing1.xml', dib);
+
+  /* Nombre de la hoja y encabezados repetidos al imprimir (filas 1–8) */
+  const viejo = 'REP INC 2DA QUIN OCTUBRE 2026';
+  zip.file('xl/workbook.xml', (await leer('xl/workbook.xml'))
+    .replace(`name="${viejo}"`, `name="${xmlEsc(hoja)}"`)
+    .replace('</sheets>', `</sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'${xmlEsc(hoja)}'!$1:$8</definedName></definedNames>`));
+  zip.file('docProps/app.xml', (await leer('docProps/app.xml')).split(viejo).join(xmlEsc(hoja)));
+
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }

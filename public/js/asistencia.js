@@ -483,7 +483,10 @@ async function descargarPDF(seccion) {
     a.download = btn.dataset.archivo || 'RI.pdf';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    toast('PDF descargado y guardado en «PDFs generados».');
+    // El mismo registro también en Excel (formato de la Oficialía Mayor)
+    const id = +res.headers.get('X-Pdf-Id');
+    if (id) await descargarExcel(id, (btn.dataset.archivo || 'RI.pdf').replace(/\.pdf$/i, '.xlsx'));
+    toast('PDF y Excel descargados y guardados en «PDFs generados».');
     if (seccion === 'ri') {
       const gen = CAT.generados.find(g => g.quincena === q);
       if (!gen) CAT.generados.push({ quincena: q, generado: new Date().toISOString() });
@@ -516,7 +519,8 @@ function pintarPdfs() {
       <td>${new Date(p.generado).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}</td>
       <td class="as-acc">
         <button class="as-btn-mini" title="Ver" onclick="verPdf(${p.id})"><i class="ti ti-eye"></i></button>
-        <button class="as-btn-mini" title="Descargar" onclick="descargarPdfGuardado(${p.id})"><i class="ti ti-download"></i></button>
+        <button class="as-btn-mini" title="Descargar PDF" onclick="descargarPdfGuardado(${p.id})"><i class="ti ti-download"></i></button>
+        <button class="as-btn-mini excel" title="Descargar Excel" onclick="descargarExcel(${p.id})"><i class="ti ti-file-spreadsheet"></i></button>
         <button class="as-btn-mini peligro" title="Borrar" onclick="confirmarBorrarPdf(${p.id})"><i class="ti ti-trash"></i></button>
       </td></tr>`;
   }).join('') : '<tr><td colspan="6" class="as-tabla-vacia">Aún no hay PDFs. Se guardan solos cada vez que generas uno en «Generar RI».</td></tr>';
@@ -544,6 +548,18 @@ async function descargarPdfGuardado(id) {
   try {
     const url = await blobPdf(id);
     const a = document.createElement('a'); a.href = url; a.download = p.archivo;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) { toast(e.message, true); }
+}
+async function descargarExcel(id, nombre) {
+  try {
+    const res = await apiFetch(`${API}/asistencia/pdfs/${id}/xlsx`);
+    if (!res.ok) { let m = 'No se pudo generar el Excel.'; try { m = (await res.json()).mensaje || m; } catch {} throw new Error(m); }
+    const p = PDFS.find(x => x.id === id);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a'); a.href = url;
+    a.download = nombre || (p ? p.archivo.replace(/\.pdf$/i, '.xlsx') : 'RI.xlsx');
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (e) { toast(e.message, true); }
