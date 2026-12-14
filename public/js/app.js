@@ -391,10 +391,20 @@ function cerrarSesion() {
 }
 
 async function apiFetch(url, opciones = {}) {
-  const res = await fetch(url, {
+  const pedir = () => fetch(url, {
     ...opciones,
     headers: { ...opciones.headers, 'Authorization': `Bearer ${TOKEN}` }
   });
+  // Un corte breve de red (Wi-Fi o reinicio del servidor) da "Failed to fetch":
+  // se reintenta hasta 2 veces antes de mostrar error.
+  let res;
+  for (let intento = 0; ; intento++) {
+    try { res = await pedir(); break; }
+    catch (e) {
+      if (intento >= 2) throw new Error('Sin conexión con el servidor. Revisa tu internet e intenta de nuevo.');
+      await new Promise(r => setTimeout(r, 1500 * (intento + 1)));
+    }
+  }
   if (res.status === 401) { cerrarSesion(); throw new Error('Sesión expirada'); }
   return res;
 }
