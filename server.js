@@ -1779,9 +1779,11 @@ async function geminiJSON(prompt) {
   return null;
 }
 /* Reglas fijas del turno (texto ya normalizado: sin acentos, puntos → espacios).
-   Todo lo de SICI (también «S.I.C.I.») es de Archivo (Archivo-Transparencia). */
+   Todo lo de SICI (también «S.I.C.I.») y todo lo del OIC (Órgano Interno de
+   Control, también «O.I.C.») es de Archivo (Archivo-Transparencia). */
 const REGLAS_AREA_FIJAS = [
   { re: /\bs ?i ?c ?i\b/, area: 'Archivo', razon: 'Todo lo relacionado con SICI se turna a Archivo (Archivo-Transparencia).' },
+  { re: /\bo ?i ?c\b|organo interno de control/, area: 'Archivo', razon: 'Todo lo relacionado con el OIC (Órgano Interno de Control) se turna a Archivo.' },
 ];
 async function sugerirTurnoDeTexto(datos) {
   const filas = await historialTurnos();
@@ -1814,7 +1816,7 @@ Asunto: ${datos.descripcion || '—'}
 
 PALABRAS DECISIVAS (en el historial casi siempre se turnan a la misma área; pesan MÁS que el tema general — p. ej. si el oficio trata del PTCI o Acciones de Mejora va a Seguimiento de Auditorías aunque mencione TIC):
 ${pistas.map(p => `- "${p.w}" → ${p.area} (${p.c} de ${p.n})`).join("\n") || "(ninguna)"}
-REGLA FIJA: todo lo relacionado con SICI va SIEMPRE a Archivo (Archivo-Transparencia).
+REGLAS FIJAS: todo lo relacionado con SICI va SIEMPRE a Archivo (Archivo-Transparencia). Todo lo que tenga que ver con el OIC (Órgano Interno de Control) va SIEMPRE a Archivo.
 
 OFICIOS PARECIDOS DEL HISTORIAL:
 ${ejemplos || '(no hay parecidos; decide por el asunto)'}
