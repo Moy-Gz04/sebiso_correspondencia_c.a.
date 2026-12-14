@@ -781,7 +781,7 @@ Reglas estrictas:
 - Devuelve ÚNICAMENTE el objeto JSON, sin explicaciones ni texto adicional.`;
   const promptTurno = promptOficio.replace(
     '  "descripcion":',
-    '  "turno": "junto al sello de recibido (o muy cerca) viene escrito, normalmente a mano, un número de Turno con formato T- seguido de dígitos (ej. T-6026). Escribe SOLO los dígitos (ej. 6026), o cadena vacía si no se alcanza a leer. No inventes dígitos",\n  "descripcion":');
+    '  "responde_a": "si el oficio contesta, atiende o hace referencia a una circular u oficio anterior (ej. «en atención a la circular SEBISO/CA/DRM/121/2026», «en respuesta a su oficio…»), escribe el tipo y el número tal cual vienen (ej. Circular SEBISO/CA/DRM/121/2026) y, si lo dice, quién lo emitió (ej. Dirección de Recursos Materiales); cadena vacía si no hace referencia a ninguno",\n  "turno": "junto al sello de recibido (o muy cerca) viene escrito, normalmente a mano, un número de Turno con formato T- seguido de dígitos (ej. T-6026). Escribe SOLO los dígitos (ej. 6026), o cadena vacía si no se alcanza a leer. No inventes dígitos",\n  "descripcion":');
   const promptBase = tipo === 'sala' ? construirPromptSala() : tipo === 'turno' ? promptTurno : promptOficio;
   const prompt = extras.length
     ? `${promptBase}\n\nIMPORTANTE: te doy ${extras.length + 1} fotos, en orden. Son las hojas de UN MISMO documento (hoja 1, hoja 2…). Léelas juntas y devuelve UN solo JSON con los datos del documento completo (la firma y el cargo suelen venir en la última hoja).`
@@ -1773,6 +1773,7 @@ async function geminiJSON(prompt) {
       const data = await resp.json();
       const texto = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
       if (texto) return JSON.parse(texto);
+      console.warn(`⚠️  Sugerir turno (${modelo}): sin respuesta —`, data?.error?.message || data?.promptFeedback?.blockReason || resp.status);
     } catch (e) { console.warn(`⚠️  Sugerir turno (${modelo}):`, e.message); }
     finally { clearTimeout(to); }
   }
@@ -1780,10 +1781,68 @@ async function geminiJSON(prompt) {
 }
 /* Reglas fijas del turno (texto ya normalizado: sin acentos, puntos → espacios).
    Todo lo de SICI (también «S.I.C.I.») y todo lo del OIC (Órgano Interno de
-   Control, también «O.I.C.») es de Archivo (Archivo-Transparencia). */
+   Control, también «O.I.C.») es de Archivo (Archivo-Transparencia), salvo
+   combustible, que siempre es de R. Materiales. La primera regla que coincide manda. */
 const REGLAS_AREA_FIJAS = [
+  // Combustible es de R. Materiales (lo lleva Víctor), aunque lo pida el OIC: va antes que la regla del OIC
+  { re: /combustible|gasolina|diesel|vales? de gas|tarjetas? de (gas|combustible)/, area: 'R. Materiales', razon: 'Todo lo de combustible se turna a R. Materiales (lo atiende Víctor), aunque venga del OIC.' },
   { re: /\bs ?i ?c ?i\b/, area: 'Archivo', razon: 'Todo lo relacionado con SICI se turna a Archivo (Archivo-Transparencia).' },
   { re: /\bo ?i ?c\b|organo interno de control/, area: 'Archivo', razon: 'Todo lo relacionado con el OIC (Órgano Interno de Control) se turna a Archivo.' },
+];
+/* Contestaciones: un oficio que responde a una circular u oficio de la C.A. va
+   al área que lo pidió. Primero se busca el documento en el Minutario
+   (circular / no_oficio → «Área solicitante»); si no está, se usan las siglas
+   o el nombre del área que vienen en la referencia (SEBISO/CA/DRM/… → R. Materiales). */
+const SIGLAS_AREA = [
+  { re: /\bdrm\b|recursos materiales|bienes muebles/, area: 'R. Materiales' },
+  { re: /\bdrf\b|recursos financieros/, area: 'R. Financieros' },
+  { re: /\bdrh\b|recursos humanos/, area: 'R. Humanos' },
+  { re: /\bsici\b|\barchivo\b|transparencia/, area: 'Archivo' },
+  { re: /auditor/, area: 'Seguimiento de Auditorías' },
+  { re: /informatica|\bdti\b|\btic\b/, area: 'Informática' },
+];
+function areaDeSolicitante(a, areas) {
+  const t = normalizarArea(a);
+  if (!t) return '';
+  if (/^c ?a\.?$|^c\.a\.?$|coordinacion administrativa/.test(t)) return 'Coordinación Administrativa';
+  if (/transparencia/.test(t)) return 'Archivo';
+  if (/^info/.test(t)) return 'Informática';
+  return Object.keys(PATRON_AREA_MINUTARIO).find(k => areas.includes(k) && coincideAreaMinutario(t, PATRON_AREA_MINUTARIO[k])) || '';
+}
+async function areaDeDocumentoReferido(datos, areas) {
+  const pedazos = [datos.responde_a || ''];
+  // También lo que el resumen diga de la referencia («en atención a la circular … de la DRM»)
+  for (const m of normTxt(datos.descripcion).matchAll(/(atencion|respuesta|contestacion|alusion|referencia|seguimiento) (a|al|de) [^]{0,160}/g)) pedazos.push(m[0]);
+  const ref = normTxt(pedazos.join(' ')).replace(/\s+/g, ' ').trim();
+  if (!ref || !/circular|oficio|\bca\b/.test(ref)) return null;
+  const esCircular = /circular/.test(ref);
+  const deCA = /\bca\b|coordinacion administrativa/.test(ref) || (esCircular && !/sebiso \w+/.test(ref));
+  // Número del documento: el que va antes del año (…/121/2026) o el primero que aparezca
+  const anio = (ref.match(/\b(20\d\d)\b/) || [])[1];
+  const num = ((ref.match(/\b0*(\d{1,5}) (20\d\d)\b/) || ref.match(/\b0*(\d{1,5})\b/) || [])[1]);
+  if (num && deCA) {
+    try {
+      const filas = esCircular
+        ? await sql`SELECT area_solicitante, asunto FROM circular WHERE ltrim(no_circular, '0') = ${num}
+            AND (${anio || null}::int IS NULL OR EXTRACT(YEAR FROM fecha) = ${anio || null}::int) ORDER BY id DESC LIMIT 1`
+        : await sql`SELECT area_solicitante, asunto FROM no_oficio WHERE ltrim(no_oficio, '0') = ${num}
+            AND (${anio || null}::int IS NULL OR EXTRACT(YEAR FROM fecha) = ${anio || null}::int) ORDER BY id DESC LIMIT 1`;
+      const area = areaDeSolicitante(filas[0]?.area_solicitante, areas);
+      if (area) return { area, razon: `Contesta la ${esCircular ? 'circular' : 'oficio'} ${num}${anio ? '/' + anio : ''} («${String(filas[0].asunto || '').slice(0, 80)}»), que pidió ${area}.` };
+    } catch (e) { console.warn('⚠️  Buscar documento referido:', e.message); }
+  }
+  const sig = SIGLAS_AREA.find(x => x.re.test(ref) && areas.includes(x.area));
+  if (sig) return { area: sig.area, razon: `Contesta un documento emitido por ${sig.area}; la respuesta va a esa área.` };
+  return null;
+}
+/* Temas de cada área (para el respaldo sin IA). */
+const TEMAS_AREA = [
+  { area: 'R. Materiales', re: /mantenimiento|inmueble|bienes muebles|inventario|resguardo|vehicul|combustible|\bsedes?\b|instalaciones|servicios generales|mobiliario|parque vehicular/g },
+  { area: 'R. Financieros', re: /financier|cuenta publica|presupuest|viatico|\bpagos?\b|requisicion|comprobacion|informe trimestral|recurso estatal|recurso federal/g },
+  { area: 'R. Humanos', re: /nomina|\bplazas?\b|altas y bajas|incidencias|vacaciones|licencia medica|prestaciones|servicio social|personal de base|sindicato|recursos humanos/g },
+  { area: 'Seguimiento de Auditorías', re: /auditor|observaciones|control interno|\bptci\b|administracion de riesgos|acciones de mejora/g },
+  { area: 'Informática', re: /computo|sistema informatico|\bredes\b|internet|correo electronico|\btic\b|software|equipo informatico/g },
+  { area: 'Archivo', re: /archivo de tramite|transparencia|solicitud de informacion|\bsici\b/g },
 ];
 async function sugerirTurnoDeTexto(datos) {
   const filas = await historialTurnos();
@@ -1800,6 +1859,16 @@ async function sugerirTurnoDeTexto(datos) {
   const pistas = [...tokensTxt(`${datos.descripcion} ${datos.remitente} ${datos.dependencia}`)]
     .map(w => ({ w, ...(filas._decisivas?.[w] || {}) })).filter(p => p.area).sort((a, b) => b.c - a.c).slice(0, 12);
   for (const p of pistas) votoA[p.area] = (votoA[p.area] || 0) + p.c / p.n;
+  // R. Humanos tiene casi la mitad del historial: sin este ajuste ganaba casi siempre por volumen
+  const cuantos = {}; for (const f of filas) cuantos[f.turnado_a] = (cuantos[f.turnado_a] || 0) + 1;
+  for (const a of Object.keys(votoA)) votoA[a] /= Math.sqrt((cuantos[a] || 1) * areas.length / (filas.length || 1));
+  // El tema del trámite pesa más que el parecido con el historial
+  const txtTema = normTxt(`${datos.descripcion} ${datos.responde_a || ''}`);
+  const totalVotos = Object.values(votoA).reduce((a, b) => a + b, 0) || 1;
+  for (const t of TEMAS_AREA) if (areas.includes(t.area)) {
+    const hits = (txtTema.match(t.re) || []).length;
+    if (hits) votoA[t.area] = (votoA[t.area] || 0) + totalVotos * 0.6 * hits;
+  }
   const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
   let sugerencia = { area: top(votoA), instruccion: top(votoI) || 'Seguimiento', confianza: parecidos.length ? 'media' : 'baja', razon: 'Según los oficios más parecidos del historial.' };
 
@@ -1808,6 +1877,17 @@ async function sugerirTurnoDeTexto(datos) {
   const ia = await geminiJSON(`Eres quien turna la correspondencia de la Coordinación Administrativa de SEBISO (Hidalgo). Con base en la EXPERIENCIA del historial (cómo se turnaron oficios parecidos), decide a qué área va el oficio nuevo y con qué instrucción.
 
 Áreas válidas (usa exactamente uno de estos nombres): ${areas.join(', ')}.
+
+QUÉ ATIENDE CADA ÁREA (decide por el TEMA del trámite, no por quién lo firma):
+- R. Humanos: personal, nómina, plazas, altas y bajas, incidencias, vacaciones, licencias, prestaciones, servicio social, capacitación del personal.
+- R. Materiales (DRM): bienes muebles e inmuebles, inventarios y resguardos, vehículos y combustible (lo atiende Víctor), mantenimiento de sedes e instalaciones, servicios generales, adquisiciones de bienes.
+- R. Financieros (DRF): presupuesto, pagos, viáticos, requisiciones, comprobaciones, gestión financiera, cuenta pública, informes trimestrales financieros.
+- Seguimiento de Auditorías: auditorías, observaciones, control interno, PTCI, administración de riesgos, acciones de mejora.
+- Archivo: archivo de trámite, SICI, transparencia y solicitudes de información, todo lo del OIC.
+- Informática: equipos de cómputo, sistemas, redes, correo, TIC.
+- Coordinación Administrativa: asuntos del Coordinador que no son de una sola área.
+CONTESTACIONES: si el oficio responde a una circular u oficio anterior, va al área que emitió ese documento (p. ej. contesta una circular de la DRM → R. Materiales), aunque el oficio mencione personas, enlaces o directorios.
+OJO: R. Humanos es el área con más oficios en el historial; NO la elijas por ser la más común ni solo porque el oficio designe un enlace, mande un directorio o nombre a una persona: decide por el tema del trámite.${datos.responde_a ? `\nEste oficio hace referencia a: ${datos.responde_a}` : ''}
 Instrucciones más usadas: Seguimiento, Revisión y Seguimiento, Atender, Conocimiento, Atención y Seguimiento, Revisar si se puede atender, Agendar. Usa la que corresponda según los ejemplos (puede ser otra si los ejemplos lo indican claramente).
 
 OFICIO NUEVO:
@@ -1816,7 +1896,7 @@ Asunto: ${datos.descripcion || '—'}
 
 PALABRAS DECISIVAS (en el historial casi siempre se turnan a la misma área; pesan MÁS que el tema general — p. ej. si el oficio trata del PTCI o Acciones de Mejora va a Seguimiento de Auditorías aunque mencione TIC):
 ${pistas.map(p => `- "${p.w}" → ${p.area} (${p.c} de ${p.n})`).join("\n") || "(ninguna)"}
-REGLAS FIJAS: todo lo relacionado con SICI va SIEMPRE a Archivo (Archivo-Transparencia). Todo lo que tenga que ver con el OIC (Órgano Interno de Control) va SIEMPRE a Archivo.
+REGLAS FIJAS: todo lo relacionado con SICI va SIEMPRE a Archivo (Archivo-Transparencia). Todo lo que tenga que ver con el OIC (Órgano Interno de Control) va SIEMPRE a Archivo, EXCEPTO combustible: todo lo de combustible (gasolina, vales, suministro, dotación) va SIEMPRE a R. Materiales, aunque lo pida el OIC; si el oficio menciona a Víctor junto con combustible o vehículos, es de R. Materiales.
 
 OFICIOS PARECIDOS DEL HISTORIAL:
 ${ejemplos || '(no hay parecidos; decide por el asunto)'}
@@ -1826,9 +1906,11 @@ Devuelve SOLO JSON: {"area":"...","instruccion":"...","confianza":"alta|media|ba
 
   // Reglas fijas: mandan sobre el historial y la IA
   const todoTxt = normTxt(`${datos.descripcion} ${datos.remitente} ${datos.dependencia} ${datos.asunto || ''}`);
-  for (const r of REGLAS_AREA_FIJAS) if (r.re.test(todoTxt) && sugerencia.area !== r.area) {
-    sugerencia = { ...sugerencia, alternativa: sugerencia.area || '', area: r.area, confianza: 'alta', razon: r.razon };
-    break;
+  const fija = REGLAS_AREA_FIJAS.find(r => r.re.test(todoTxt));
+  const referida = fija ? null : await areaDeDocumentoReferido(datos, areas);
+  const regla = fija || referida;
+  if (regla && sugerencia.area !== regla.area) {
+    sugerencia = { ...sugerencia, alternativa: sugerencia.area || '', area: regla.area, confianza: 'alta', razon: regla.razon };
   }
 
   return { sugerencia, parecidos };
@@ -1847,7 +1929,8 @@ async function bajarDeDrive(fileId, reintento = false) {
    lee el documento escaneado del oficio y con eso sugiere con el historial. */
 async function sugerirTurnoDeOficio(o) {
   let datos = o;
-  const id = /^https?:/i.test(o.ruta_doc1 || "") ? idArchivoDrive(o.ruta_doc1) : null;
+  const ruta = [o.ruta_doc1, o.ruta_doc3].find(r => /^https?:/i.test(r || ""));
+  const id = ruta ? idArchivoDrive(ruta) : null;
   if (id) {
     try {
       const arch = await bajarDeDrive(id);
