@@ -760,6 +760,14 @@ function normalizarExtraccionSala(p) {
 
 /* "extras": hojas adicionales del MISMO documento ([{ base64, mimeType }]); viajan en la misma
    petición para que la IA lea el oficio completo (p. ej. la firma suele quedar en la 2ª hoja). */
+/* Todas las cuentas de Gemini configuradas en Render: GEMINI_API_KEY y
+   cualquier GEMINI_API_KEY_N (_2, _3, _4, _5…). Se usan todas en rotación,
+   la principal primero; así una clave nueva en Render se aprovecha sola. */
+function clavesGemini() {
+  const nombres = Object.keys(process.env).filter(k => /^GEMINI_API_KEY(_\d+)?$/.test(k))
+    .sort((a, b) => (Number(a.split('_')[3]) || 0) - (Number(b.split('_')[3]) || 0));
+  return [...new Set(nombres.map(k => String(process.env[k] || '').trim()).filter(Boolean))];
+}
 async function extraerDatosOficioDeImagen(base64, mimeType, tipo = 'oficio', extras = []) {
   const promptOficio = `Eres un asistente que ayuda a digitalizar correspondencia oficial de gobierno en México.
 
@@ -807,7 +815,7 @@ Reglas estrictas:
   // cuota, se sigue intentando con la(s) cuenta(s) extra antes de darse
   // por vencido. GEMINI_API_KEY_3 (y cualquier GEMINI_API_KEY_N futura)
   // son opcionales -- si no están configuradas simplemente no se usan.
-  const CUENTAS = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_3, process.env.GEMINI_API_KEY_5]
+  const CUENTAS = clavesGemini()
     .filter(Boolean);
 
   // Combinación completa modelo x cuenta: primero se agota cada modelo
@@ -1761,7 +1769,7 @@ function oficiosParecidos(datos, filas, n = 30) {
     .filter(x => x.s > 0.04).sort((a, b) => b.s - a.s).slice(0, n);
 }
 async function geminiJSON(prompt) {
-  const CUENTAS = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_3, process.env.GEMINI_API_KEY_5].filter(Boolean);
+  const CUENTAS = clavesGemini().filter(Boolean);
   const MODELOS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.6-flash'];
   for (const key of CUENTAS) for (const modelo of MODELOS) {
     const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 15000);
@@ -2232,7 +2240,7 @@ function normalizarEvento(e) {
 }
 
 async function analizarDocumentoConIA(base64, mimeType) {
-  const CUENTAS = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_3, process.env.GEMINI_API_KEY_5].filter(Boolean);
+  const CUENTAS = clavesGemini().filter(Boolean);
   if (!CUENTAS.length) throw new Error('El servidor no tiene configurada la IA.');
   const s = (v) => (typeof v === 'string' ? v.trim() : '');
 
