@@ -1993,6 +1993,48 @@ async function sugerirTurnoDeOficio(o) {
   }
   return sugerirTurnoDeTexto(datos);
 }
+/* Calcula y guarda la sugerencia de área/instrucción de un oficio por turnar. */
+const SUGIRIENDO = new Map(); // id -> promesa (no se calcula dos veces el mismo oficio a la vez)
+function sugerirYGuardar(o) {
+  if (SUGIRIENDO.has(o.id)) return SUGIRIENDO.get(o.id);
+  const p = (async () => {
+    try {
+      const { sugerencia } = await sugerirTurnoDeOficio(o);
+      if (!sugerencia?.area) return null;
+      await sql`UPDATE oficios SET area_sugerida = ${sugerencia.area.slice(0, 120)},
+        instruccion_sugerida = ${String(sugerencia.instruccion || '').slice(0, 200) || null}
+        WHERE id = ${o.id} AND (turnado_a IS NULL OR turnado_a = '')`;
+      return sugerencia;
+    } catch (e) { console.warn(`⚠️  Sugerencia de turno (oficio ${o.id}):`, e.message); return null; }
+    finally { SUGIRIENDO.delete(o.id); }
+  })();
+  SUGIRIENDO.set(o.id, p);
+  return p;
+}
+/* En segundo plano: los oficios por turnar recién registrados reciben su
+   sugerencia antes de que alguien genere el PDF del Turno (así «Generar PDF»
+   ya no espera a la IA). Uno a la vez para no saturar la cuota de Gemini.
+   Se espera a que el documento esté en Drive (o 10 min) para leerlo completo. */
+const SUGERENCIA_FALLIDA = new Set();
+let precalculando = false;
+async function precalcularSugerencias() {
+  if (precalculando) return;
+  precalculando = true;
+  try {
+    const filas = await sql`SELECT * FROM oficios
+      WHERE estatus = 'por_turnar' AND (turnado_a IS NULL OR turnado_a = '') AND area_sugerida IS NULL
+        AND created_at > NOW() - INTERVAL '30 days'
+        AND (ruta_doc1 ~* '^https?:' OR ruta_doc3 ~* '^https?:' OR created_at < NOW() - INTERVAL '10 minutes')
+      ORDER BY id DESC LIMIT 10`;
+    for (const o of filas) {
+      if (SUGERENCIA_FALLIDA.has(o.id)) continue;
+      if (!(await sugerirYGuardar(o))) SUGERENCIA_FALLIDA.add(o.id);
+    }
+  } catch (e) { console.warn('⚠️  Precalcular sugerencias de turno:', e.message); }
+  finally { precalculando = false; }
+}
+setInterval(precalcularSugerencias, 60 * 1000);
+
 app.post('/api/oficios/sugerir-turno', verifyToken, onlyCoordOrAdmin, upload.array('imagen', 10), async (req, res) => {
   try {
     const [img, ...resto] = req.files || [];
@@ -4103,18 +4145,20 @@ app.post('/api/oficios/generar-pdf', verifyToken, async (req, res) => {
     // Turno generado: deja sugeridas área e instrucción (según el historial) a los
     // oficios por turnar, para que la ventana de Turnar ya salga llena. No se toca
     // turnado_a para que el área no vea el oficio antes de turnarlo.
-    const sugiriendo = Promise.all(oficios.map(async (o) => {
-        if (o.estatus !== 'por_turnar' || o.turnado_a) return;
-        try {
-          const { sugerencia } = await sugerirTurnoDeOficio(o);
-          if (!sugerencia.area) return;
-          o.area_sugerida = sugerencia.area; o.instruccion_sugerida = sugerencia.instruccion || '';
-          await sql`UPDATE oficios SET area_sugerida = ${sugerencia.area.slice(0, 120)},
-            instruccion_sugerida = ${String(sugerencia.instruccion || '').slice(0, 200) || null} WHERE id = ${o.id}`;
-        } catch (e) { console.warn(`⚠️  Sugerencia de turno (oficio ${o.id}):`, e.message); }
+    // Casi siempre ya vienen calculadas en segundo plano (precalcularSugerencias):
+    // solo se calculan aquí las que falten, con 15 s como máximo; si la lectura
+    // completa del documento no alcanza, el PDF sale con la sugerencia rápida
+    // (solo historial) y la completa se guarda al terminar, para Turnar.
+    await Promise.all(oficios.map(async (o) => {
+      if (o.estatus !== 'por_turnar' || o.turnado_a || o.area_sugerida) return;
+      const completa = sugerirYGuardar(o);
+      const tope = new Promise(r => setTimeout(() => r(null), 15000));
+      let sug = await Promise.race([completa, tope]);
+      if (!sug) {
+        try { sug = (await sugerirTurnoDeTexto(o)).sugerencia; } catch { sug = null; }
+      }
+      if (sug?.area) { o.area_sugerida = sug.area; o.instruccion_sugerida = sug.instruccion || ''; }
     }));
-
-    await sugiriendo;
 
     const registros = oficios.map(o => ({
       fecha:      formatearFechaMX(o.f_oficio),
