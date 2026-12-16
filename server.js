@@ -890,7 +890,30 @@ Reglas estrictas:
   // estar disponible).
   // En vivo se recorren TODOS los combos (para no perder cobertura cuando
   // el primer modelo falla), solo sin la vuelta extra de respaldo.
-  const INTENTOS = esEnVivo ? COMBOS.length : COMBOS.length + 1;
+  // En vivo (Turno / Identificar área): de dos en dos A LA VEZ y gana el
+  // primero que conteste bien, sin pausas entre rondas. Antes se esperaba
+  // a cada modelo uno por uno (hasta 12 s cada uno + 1 s de pausa), y un
+  // solo modelo lento o saturado dejaba a la persona esperando.
+  if (esEnVivo) {
+    // Una lectura vacía (sin remitente, dependencia ni asunto) no gana la carrera
+    const util = async (c) => {
+      const d = await intentar(c.modelo, c.key);
+      if (!d || ![d.remitente, d.dependencia, d.descripcion].some(v => String(v || '').trim())) throw new Error('lectura vacía');
+      return d;
+    };
+    // Pareja = dos modelos distintos y, si hay, dos cuentas distintas
+    const orden = [];
+    for (let i = 0; i < MODELOS_VISION.length; i++) for (let k = 0; k < CUENTAS.length; k++)
+      orden.push({ modelo: MODELOS_VISION[i], key: CUENTAS[(k + i) % CUENTAS.length] });
+    for (let i = 0; i < orden.length; i += 2) {
+      const ronda = orden.slice(i, i + 2);
+      try { return await Promise.any(ronda.map(util)); }
+      catch (e) { console.error(`⚠️  Ronda en vivo (${ronda.map(c => c.modelo).join(' + ')}) falló:`, (e.errors || [e]).map(x => x.name === 'AbortError' ? 'tardó demasiado' : x.message).join(' | ')); }
+    }
+    throw new Error(`No se pudo leer la imagen con IA tras probar los ${orden.length} combos de modelo/cuenta disponibles.`);
+  }
+
+  const INTENTOS = COMBOS.length + 1;
   for (let intento = 1; intento <= INTENTOS; intento++) {
     const { modelo, key } = COMBOS[(intento - 1) % COMBOS.length];
     try {
@@ -1743,8 +1766,19 @@ let cacheHistTurnos = { t: 0, filas: [] };
 const normTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9ñ ]/g, ' ');
 const PALABRAS_VACIAS = new Set('de la el los las y en a por para con del al que se su sus un una o es lo como mas sin sobre entre oficio solicita solicitud mediante cual numero no fecha'.split(' '));
 const tokensTxt = (s) => new Set(normTxt(s).split(/\s+/).filter(w => w.length > 2 && !PALABRAS_VACIAS.has(w)));
+/* El historial (6000 oficios) se arma al arrancar y se renueva en segundo
+   plano: nadie espera la consulta y el conteo de palabras al analizar. */
+let cargandoHistTurnos = null;
 async function historialTurnos() {
-  if (Date.now() - cacheHistTurnos.t < 10 * 60 * 1000 && cacheHistTurnos.filas.length) return cacheHistTurnos.filas;
+  if (cacheHistTurnos.filas.length) {
+    if (Date.now() - cacheHistTurnos.t > 10 * 60 * 1000 && !cargandoHistTurnos)
+      cargandoHistTurnos = armarHistTurnos().catch(e => console.warn('⚠️  Renovar historial de turnos:', e.message)).finally(() => { cargandoHistTurnos = null; });
+    return cacheHistTurnos.filas;
+  }
+  if (!cargandoHistTurnos) cargandoHistTurnos = armarHistTurnos().finally(() => { cargandoHistTurnos = null; });
+  return cargandoHistTurnos;
+}
+async function armarHistTurnos() {
   const filas = await sql`SELECT remitente, dependencia, descripcion, turnado_a, instruccion
     FROM oficios WHERE turnado_a IS NOT NULL AND turnado_a <> '' ORDER BY id DESC LIMIT 6000`;
   for (const f of filas) { f._d = tokensTxt(f.descripcion); f._r = tokensTxt(`${f.remitente} ${f.dependencia}`); }
@@ -1770,9 +1804,9 @@ function oficiosParecidos(datos, filas, n = 30) {
 }
 async function geminiJSON(prompt) {
   const CUENTAS = clavesGemini().filter(Boolean);
-  const MODELOS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.6-flash'];
-  for (const key of CUENTAS) for (const modelo of MODELOS) {
-    const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 15000);
+  if (!CUENTAS.length) return null;
+  async function uno(modelo, key) {
+    const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 10000);
     try {
       const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${key}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
@@ -1780,10 +1814,19 @@ async function geminiJSON(prompt) {
       });
       const data = await resp.json();
       const texto = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
-      if (texto) return JSON.parse(texto);
-      console.warn(`⚠️  Sugerir turno (${modelo}): sin respuesta —`, data?.error?.message || data?.promptFeedback?.blockReason || resp.status);
-    } catch (e) { console.warn(`⚠️  Sugerir turno (${modelo}):`, e.message); }
-    finally { clearTimeout(to); }
+      if (!texto) throw new Error(data?.error?.message || data?.promptFeedback?.blockReason || `HTTP ${resp.status}`);
+      return JSON.parse(texto);
+    } catch (e) {
+      console.warn(`⚠️  Sugerir turno (${modelo}):`, e.name === 'AbortError' ? 'tardó demasiado' : e.message);
+      throw e;
+    } finally { clearTimeout(to); }
+  }
+  // Dos a la vez (modelos y cuentas distintas) y gana el primero; antes se
+  // esperaba a cada uno por turno, hasta 15 s cada uno.
+  const RONDAS = [['gemini-3.1-flash-lite', 'gemini-flash-lite-latest'], ['gemini-3.6-flash', 'gemini-3-flash-preview']];
+  for (const ronda of RONDAS) {
+    try { return await Promise.any(ronda.map((m, i) => uno(m, CUENTAS[i % CUENTAS.length]))); }
+    catch { /* los dos fallaron: siguiente ronda */ }
   }
   return null;
 }
@@ -4684,6 +4727,7 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
+  setTimeout(() => historialTurnos().catch(e => console.warn('⚠️  Precargar historial de turnos:', e.message)), 5000);
   console.log('');
   console.log('╔══════════════════════════════════════════╗');
   console.log(`║  ✅  Servidor SBIS activo                ║`);

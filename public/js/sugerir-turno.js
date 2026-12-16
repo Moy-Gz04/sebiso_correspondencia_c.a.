@@ -23,11 +23,30 @@
     inp.click();
   };
 
+  /* Las fotos del celular pesan 3-5 MB: se reducen a 2000 px (el texto sigue
+     nítido para la IA) antes de subirlas. Es lo que más tiempo ahorraba:
+     subida por datos móviles + lectura de la IA sobre una imagen enorme. */
+  const LADO_MAX = 2000;
+  async function reducir(f) {
+    if (!/^image\/(jpeg|png|webp|heic|heif)/i.test(f.type) || f.size < 450 * 1024) return f;
+    try {
+      const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' });
+      const k = Math.min(1, LADO_MAX / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      bmp.close?.();
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+      return blob && blob.size < f.size ? new File([blob], f.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : f;
+    } catch { return f; }
+  }
+
   async function analizar(files) {
     if (!files.length) return;
     vista('cargando');
     const fd = new FormData();
-    [...files].slice(0, 10).forEach(f => fd.append('imagen', f));
+    const listas = await Promise.all([...files].slice(0, 10).map(reducir));
+    listas.forEach(f => fd.append('imagen', f));
     try {
       const token = localStorage.getItem('sbis_token');
       const r = await fetch(window.location.origin + '/api/oficios/sugerir-turno', {
