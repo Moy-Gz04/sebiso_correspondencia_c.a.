@@ -414,16 +414,36 @@ async function apiFetch(url, opciones = {}) {
    "Todas las áreas" o una en específico, sobre la columna turnado_a.
    Se combina con el filtro de estatus (chips) y con la búsqueda de
    texto, aplicándose siempre sobre los datos ya cargados (DATOS). */
+/* El <select> queda oculto como respaldo; lo que se ve es el
+   desplegable propio (crearDesplegable) en forma de píldora. */
+let DD_FILTRO_AREA = null;
 function poblarFiltroArea() {
   const sel = document.getElementById('filtro-area');
   if (!sel) return;
   sel.innerHTML = '<option value="todas">Todas las áreas</option>' +
     AREAS_TURNADO.map(a => `<option value="${a}">${a}</option>`).join('');
   sel.value = filtroArea;
+  if (!DD_FILTRO_AREA) {
+    DD_FILTRO_AREA = crearDesplegable({
+      id: 'filtro-area-dd', placeholder: 'Todas las áreas',
+      onChange: v => { sel.value = v; filtrarPorArea(v); },
+    });
+    DD_FILTRO_AREA.el.classList.add('dd-filtro');
+    DD_FILTRO_AREA.el.querySelector('.dd-btn').insertAdjacentHTML('afterbegin', '<i class="ti ti-building-community dd-ico"></i>');
+    DD_FILTRO_AREA.el.querySelector('.dd-btn').title = 'Filtrar por área turnada';
+    sel.before(DD_FILTRO_AREA.el);
+    sel.hidden = true;
+  }
+  DD_FILTRO_AREA.setOpciones([
+    { valor: 'todas', texto: 'Todas las áreas' },
+    ...AREAS_TURNADO.map(a => ({ valor: a, texto: a })),
+  ], filtroArea);
+  DD_FILTRO_AREA.el.classList.toggle('dd-activo', filtroArea !== 'todas');
 }
 
 function filtrarPorArea(valor) {
   filtroArea = valor || 'todas';
+  DD_FILTRO_AREA?.el.classList.toggle('dd-activo', filtroArea !== 'todas');
   aplicarFiltrosLocales();
 }
 
@@ -1723,22 +1743,6 @@ function abrirVentanaSubturnado() {
       .vsub-caja h3 { margin:0 0 4px; font-size:16px; letter-spacing:.01em; color:var(--guinda,#5F2132); }
       .vsub-caja p { margin:0 0 6px; font-size:12px; line-height:1.45; color:var(--txt2,#6B5563); }
       .vsub-caja .vsub-lbl { display:block; font-size:10.5px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--dorado-oscuro,#7C5D31); margin:14px 0 6px; }
-      .dd { position:relative; }
-      .dd-btn { width:100%; display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left; border:1px solid #d8ccd0; border-radius:12px; padding:10px 14px; background:#fff; font:600 13px 'Montserrat',sans-serif; color:var(--txt,#201017); cursor:pointer; transition:border-color .15s, box-shadow .15s, background .15s; }
-      .dd-btn:hover:not(:disabled) { border-color:var(--dorado,#A9824C); background:var(--fondo-par,#FFFDF9); }
-      .dd-btn:focus-visible, .dd.abierto .dd-btn { outline:none; border-color:var(--guinda,#6B0F2B); box-shadow:0 0 0 3px rgba(107,15,43,.10); }
-      .dd-btn svg { flex:none; color:var(--dorado-oscuro,#7C5D31); transition:transform .18s; }
-      .dd.abierto .dd-btn svg { transform:rotate(180deg); }
-      .dd-vacio { color:#9b8b92; font-weight:500; }
-      .dd.inactivo .dd-btn { background:#f7f3f1; cursor:default; }
-      .dd-lista { position:absolute; left:0; right:0; top:calc(100% + 6px); z-index:10; margin:0; padding:6px; list-style:none; max-height:220px; overflow-y:auto; background:#fff; border:1px solid var(--borde,#E4D6C8); border-radius:12px; box-shadow:0 14px 34px rgba(61,20,32,.20); animation:dd-in .14s ease-out; }
-      @keyframes dd-in { from { opacity:0; transform:translateY(-4px) } to { opacity:1; transform:none } }
-      .dd-lista li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 11px; border-radius:8px; font-size:13px; font-weight:500; color:var(--txt,#201017); cursor:pointer; }
-      .dd-lista li em { font-style:normal; font-size:11px; font-weight:700; color:#8A5F1E; background:var(--dorado-claro,#F6EEDD); border-radius:999px; padding:2px 8px; }
-      .dd-lista li.dd-foco { background:var(--guinda-claro,#f9f0f3); }
-      .dd-lista li[aria-selected="true"] { color:#fff; background:var(--guinda,#5F2132); font-weight:700; }
-      .dd-lista li[aria-selected="true"] em { background:rgba(255,255,255,.18); color:#fff; }
-      .dd-lista::-webkit-scrollbar { width:8px; } .dd-lista::-webkit-scrollbar-thumb { background:#dccfd3; border-radius:8px; }
       .vsub-acc { display:flex; gap:8px; justify-content:flex-end; margin-top:20px; }
       .vsub-acc button { border-radius:999px; padding:9px 20px; font:700 12px 'Montserrat',sans-serif; cursor:pointer; border:1px solid #d8ccd0; background:#fff; color:#444; transition:background .15s; }
       .vsub-acc button:hover:not(:disabled) { background:var(--guinda-claro,#f9f0f3); }
@@ -1747,7 +1751,7 @@ function abrirVentanaSubturnado() {
       .vsub-acc .vsub-ver:disabled { opacity:.45; cursor:default; }
       .filtro-persona-pill { display:inline-flex; align-items:center; gap:6px; background:var(--dorado-claro,#F6EEDD); color:#8A5F1E; border:1px solid #E3C98A; border-radius:999px; padding:6px 8px 6px 12px; font:700 12px 'Montserrat',sans-serif; }
       .filtro-persona-pill button { border:0; background:transparent; color:inherit; cursor:pointer; font-size:14px; line-height:1; padding:0 4px; }
-      @media (prefers-reduced-motion: reduce) { .vsub-fondo, .dd-lista { animation:none } .dd-btn svg { transition:none } }`;
+      @media (prefers-reduced-motion: reduce) { .vsub-fondo { animation:none } }`;
     document.head.appendChild(st);
   }
   const fondo = document.createElement('div');
@@ -1809,6 +1813,7 @@ function abrirVentanaSubturnado() {
     filtroPersonaNombre = filtroPersona ? ddPersona.etiqueta : '';
     const sel = document.getElementById('filtro-area');
     if (sel) sel.value = filtroArea;
+    poblarFiltroArea();
     pintarFiltroPersona();
     cerrar();
     cargarOficios('sub_turnado');

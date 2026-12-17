@@ -5,7 +5,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Correspondencia C.A. SEBISO</title>
-  <link rel="stylesheet" href="css/styles.css?v=21"/>
+  <link rel="stylesheet" href="css/styles.css?v=22"/>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet"/>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css"/>
 
@@ -568,13 +568,10 @@
           <span class="seccion-titulo-eyebrow">Registro institucional</span>
           <h1 class="seccion-titulo-h1">Historial de Oficios</h1>
         </div>
-        <button type="button" class="btn-sugerir-turno" onclick="abrirSugerirTurno()">
-          <i class="ti ti-camera-search"></i> Identificar Área e Instrucción
-        </button>
       </div>
 
       <!-- Buscador -->
-      <div class="buscador-wrap">
+      <div class="buscador-wrap buscador-con-accion">
         <span class="buscador-icono"><i class="ti ti-search"></i></span>
         <input
           id="buscador"
@@ -589,6 +586,10 @@
           onclick="limpiarBusqueda()"
           title="Limpiar búsqueda"
         ><i class="ti ti-x"></i></button>
+        <span class="buscador-accion-sep" aria-hidden="true"></span>
+        <button type="button" class="btn-sugerir-turno" onclick="abrirSugerirTurno()" title="Toma o sube la foto del oficio">
+          <i class="ti ti-camera-search"></i><span>Identificar Área e Instrucción</span>
+        </button>
       </div>
 
       <!-- Panel de PDFs generados -->
@@ -908,7 +909,7 @@
   <script src="js/carga-documento.js?v=3"></script>
   <script src="js/docs-extra.js"></script>
   <script src="js/visor-documento.js?v=5"></script>
-  <script src="js/app.js?v=11"></script>
+  <script src="js/app.js?v=12"></script>
   <script src="js/sugerir-turno.js?v=2"></script>
   <script src="js/lluvia.js?v=nav1"></script>
   <script src="js/menu-registro.js"></script>

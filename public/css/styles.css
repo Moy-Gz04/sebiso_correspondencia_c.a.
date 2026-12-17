@@ -2014,3 +2014,59 @@ body.minutario-area .tabla-simple tbody td:nth-child(10) { display: none; }
   .menu-label { padding-right: 14px; }
   .menu-item { padding: 8px 9px; letter-spacing: .02em; }
 }
+
+/* ═══ Desplegable propio (.dd) — global; lo usan el filtro de área y la ventana Sub-turnado ═══ */
+.dd { position:relative; }
+.dd-btn { width:100%; display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left; border:1px solid #d8ccd0; border-radius:12px; padding:10px 14px; background:#fff; font:600 13px 'Montserrat',sans-serif; color:var(--txt,#201017); cursor:pointer; transition:border-color .15s, box-shadow .15s, background .15s; }
+.dd-btn:hover:not(:disabled) { border-color:var(--dorado,#A9824C); background:var(--fondo-par,#FFFDF9); }
+.dd-btn:focus-visible, .dd.abierto .dd-btn { outline:none; border-color:var(--guinda,#6B0F2B); box-shadow:0 0 0 3px rgba(107,15,43,.10); }
+.dd-btn svg { flex:none; color:var(--dorado-oscuro,#7C5D31); transition:transform .18s; }
+.dd.abierto .dd-btn svg { transform:rotate(180deg); }
+.dd-vacio { color:#9b8b92; font-weight:500; }
+.dd.inactivo .dd-btn { background:#f7f3f1; cursor:default; }
+.dd-lista { position:absolute; left:0; right:0; top:calc(100% + 6px); z-index:10; margin:0; padding:6px; list-style:none; max-height:220px; overflow-y:auto; background:#fff; border:1px solid var(--borde,#E4D6C8); border-radius:12px; box-shadow:0 14px 34px rgba(61,20,32,.20); animation:dd-in .14s ease-out; }
+@keyframes dd-in { from { opacity:0; transform:translateY(-4px) } to { opacity:1; transform:none } }
+.dd-lista li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 11px; border-radius:8px; font-size:13px; font-weight:500; color:var(--txt,#201017); cursor:pointer; }
+.dd-lista li em { font-style:normal; font-size:11px; font-weight:700; color:#8A5F1E; background:var(--dorado-claro,#F6EEDD); border-radius:999px; padding:2px 8px; }
+.dd-lista li.dd-foco { background:var(--guinda-claro,#f9f0f3); }
+.dd-lista li[aria-selected="true"] { color:#fff; background:var(--guinda,#5F2132); font-weight:700; }
+.dd-lista li[aria-selected="true"] em { background:rgba(255,255,255,.18); color:#fff; }
+.dd-lista::-webkit-scrollbar { width:8px; } .dd-lista::-webkit-scrollbar-thumb { background:#dccfd3; border-radius:8px; }
+@media (prefers-reduced-motion: reduce) { .dd-lista { animation:none } .dd-btn svg { transition:none } }
+
+/* Variante píldora para la barra de filtros */
+.dd-filtro { min-width: 210px; }
+.dd-filtro .dd-btn {
+  justify-content: flex-start; gap: 8px;
+  border-radius: var(--radio-pill, 999px); padding: 7px 12px 7px 8px;
+  font-size: 12.5px; background: var(--blanco, #fff);
+  box-shadow: var(--sombra-suave);
+}
+.dd-filtro .dd-txt { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dd-filtro .dd-vacio { color: var(--txt, #201017); font-weight: 600; }
+.dd-filtro .dd-ico {
+  width: 24px; height: 24px; min-width: 24px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; color: var(--guinda); background: var(--guinda-claro);
+  transition: background .15s, color .15s;
+}
+.dd-filtro.dd-activo .dd-btn { border-color: var(--guinda); color: var(--guinda); background: var(--guinda-claro); }
+.dd-filtro.dd-activo .dd-ico { background: var(--guinda); color: #fff; }
+.dd-filtro .dd-lista { right: auto; min-width: 100%; width: max-content; max-height: none; overflow: visible; padding: 6px; }
+.dd-filtro .dd-lista li { padding: 8px 12px; font-size: 12.5px; }
+
+/* ═══ Buscador con acción integrada (Historial) ═══ */
+.buscador-wrap.buscador-con-accion { padding: 6px 6px 6px 8px; gap: 10px; }
+.buscador-con-accion .buscador-input { font-size: 14.5px; }
+.buscador-accion-sep { width: 1px; align-self: stretch; margin: 6px 2px; background: var(--borde); }
+.buscador-con-accion .btn-sugerir-turno { flex-shrink: 0; padding: 9px 16px 9px 10px; font-size: 12.5px; gap: 8px; box-shadow: 0 3px 10px rgba(95,33,50,.22); }
+.buscador-con-accion .btn-sugerir-turno i {
+  width: 26px; height: 26px; border-radius: 50%; font-size: 15px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,.16);
+}
+@media (max-width: 700px) {
+  .buscador-con-accion .btn-sugerir-turno span { display: none; }
+  .buscador-con-accion .btn-sugerir-turno { padding: 7px; }
+  .buscador-accion-sep { display: none; }
+}
